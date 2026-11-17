@@ -69,6 +69,15 @@ pnpm dev
 
 ## 部署（本机）
 
+0. 安装抓取兜底工具 [Scrapling](https://github.com/D4Vinci/Scrapling)：
+
+```bash
+uv tool install 'scrapling[fetchers,rag]'
+scrapling install
+# 若 scrapling extract fetch 报 Executable doesn't exist，补装 patchright 对应版本的浏览器
+~/.local/share/uv/tools/scrapling/bin/patchright install chromium
+```
+
 1. 构建：`pnpm build`（`NEXT_PUBLIC_*` 在构建时内联，修改后需重新构建）
 2. 安装 systemd user unit（需要开启 linger：`loginctl enable-linger`）：
 

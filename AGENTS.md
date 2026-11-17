@@ -12,7 +12,7 @@ Hacker Podcast — 基于 AI 的中文播客生成器，自动抓取 Hacker News
 - **语言**: TypeScript 严格模式 + Zod 运行时验证
 - **样式**: Tailwind CSS 4 + shadcn/ui
 - **状态管理**: `@tanstack/react-store`（stores/ 目录）
-- **基础设施**: 本机 Node.js + ffmpeg，本地文件存储（`data/`），systemd user timer，nginx
+- **基础设施**: 本机 Node.js + ffmpeg + Scrapling CLI（`~/.local/bin/scrapling`），本地文件存储（`data/`），systemd user timer，nginx
 - **包管理**: pnpm 11.6.0
 
 ## 开发命令
@@ -91,6 +91,8 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **TTS 对话格式**: 每行以 `男:` 或 `女:` 开头，workflow 按此切分并选择对应声音
 - **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`volcengine` 等
+- **文章抓取**: 按 Firecrawl（有 key 时）→ Jina → Scrapling `get` → Scrapling `fetch`（隐身浏览器）依次兜底；正文与评论任一成功即可，均失败则跳过该文章（至少保留 1 篇）
+- **重试**: 4xx（除 408/429）与 AI SDK `isRetryable: false` 的错误直接失败，不重试
 - **音频合并**: 本机 `ffmpeg` concat，统一重新编码为 `libmp3lame -q:a 5`
 - **内容路径**: `data/articles/{env}/{date}.json`
 - **音频路径**: `data/audio/{yyyy}/{mm}/{dd}/{env}/hacker-podcast-{date}.mp3`，生产由 nginx 以 `/hn-daily/static/` 直接提供

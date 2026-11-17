@@ -27,6 +27,21 @@ function checkpointFile(dir: string, name: string): string {
   return path.join(dir, 'steps', `${name.replace(/[^\w.-]+/g, '-')}.json`)
 }
 
+// AI SDK 错误带 isRetryable；ofetch 等 HTTP 错误按状态码判断：4xx（除 408/429）重试无意义，如参数错误、鉴权失败、额度不足
+function isRetryable(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return true
+  }
+  if ('isRetryable' in error && typeof error.isRetryable === 'boolean') {
+    return error.isRetryable
+  }
+  const status = 'statusCode' in error ? error.statusCode : undefined
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return status === 408 || status === 429
+  }
+  return true
+}
+
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, name: string): Promise<T> {
   const controller = new AbortController()
   const timeout = sleep(timeoutMs, undefined, { signal: controller.signal }).then(() => {
@@ -60,7 +75,7 @@ export function createStep(dir: string): Step {
           return value
         }
         catch (error) {
-          if (attempt > config.retries) {
+          if (attempt > config.retries || !isRetryable(error)) {
             console.error(`[step] 失败: ${name}`, error)
             throw error
           }

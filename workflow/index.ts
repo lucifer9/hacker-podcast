@@ -20,6 +20,13 @@ const retryConfig: StepConfig = {
   timeoutMs: 3 * 60_000,
 }
 
+// getContent 内部已依次尝试多个抓取来源，这里只需整体再试一轮
+const storyContentRetryConfig: StepConfig = {
+  retries: 1,
+  delayMs: 10_000,
+  timeoutMs: 8 * 60_000,
+}
+
 const thinkingModelRetryConfig: StepConfig = {
   ...retryConfig,
   timeoutMs: 10 * 60_000,
@@ -47,13 +54,26 @@ async function getTopStories(today: string, isDev: boolean, step: Step, env: Env
   })
 }
 
-async function processStories(stories: Story[], step: Step, ctx: WorkflowContext): Promise<string[]> {
-  const summaries: string[] = []
+interface ProcessedStories {
+  // 成功抓取并摘要的文章，抓取失败的会被跳过
+  stories: Story[]
+  summaries: string[]
+}
+
+async function processStories(stories: Story[], step: Step, ctx: WorkflowContext): Promise<ProcessedStories> {
+  const processed: ProcessedStories = { stories: [], summaries: [] }
 
   for (const story of stories) {
-    const storyResponse = await step.do(stepNames.storyContent(story), retryConfig, async () => {
-      return await getHackerNewsStory(story, ctx.maxTokens, ctx.env)
-    })
+    let storyResponse: string
+    try {
+      storyResponse = await step.do(stepNames.storyContent(story), storyContentRetryConfig, async () => {
+        return await getHackerNewsStory(story, ctx.maxTokens, ctx.env)
+      })
+    }
+    catch (error) {
+      console.warn(`skip story ${story.id}: content unavailable`, story.url, error)
+      continue
+    }
 
     console.info(`get story ${story.id} content success`)
 
@@ -68,12 +88,16 @@ async function processStories(stories: Story[], step: Step, ctx: WorkflowContext
       return `<story>${text}</story>`
     })
 
-    summaries.push(summary)
+    processed.stories.push(story)
+    processed.summaries.push(summary)
 
     await sleep(ctx.breakTimeMs)
   }
 
-  return summaries
+  if (!processed.stories.length) {
+    throw new Error('所有文章均抓取失败')
+  }
+  return processed
 }
 
 async function generateContents(allStories: string[], stories: Story[], step: Step, ctx: WorkflowContext): Promise<GeneratedContents> {
@@ -159,11 +183,12 @@ export async function runHackerNewsWorkflow(env: Env, today: string): Promise<vo
   const stories = await getTopStories(ctx.today, ctx.isDev, step, ctx.env)
   console.info('top stories', ctx.isDev ? stories : JSON.stringify(stories))
 
-  const allStories = await processStories(stories, step, ctx)
-  const contents = await generateContents(allStories, stories, step, ctx)
+  const processed = await processStories(stories, step, ctx)
+  console.info(`processed ${processed.stories.length}/${stories.length} stories`)
+  const contents = await generateContents(processed.summaries, processed.stories, step, ctx)
   const audioKey = `${ctx.today.replaceAll('-', '/')}/${ctx.runEnv}/hacker-podcast-${ctx.today}.mp3`
   const audioSize = await processAudio(contents.podcastContent, audioKey, step, ctx)
 
-  await saveContent(audioKey, stories, contents, audioSize, step, ctx)
+  await saveContent(audioKey, processed.stories, contents, audioSize, step, ctx)
   await rm(ctx.runDir, { recursive: true, force: true })
 }
