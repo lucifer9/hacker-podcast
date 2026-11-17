@@ -2,9 +2,8 @@ import { redirect } from 'next/navigation'
 import { EpisodeList } from '@/components/episodes/list'
 import { PodcastLayout } from '@/components/podcast/layout'
 import { StructuredData } from '@/components/seo/structured-data'
-import { keepDays, site } from '@/config'
-import { getArticlesByDates } from '@/lib/articles'
-import { getPastDays } from '@/lib/date'
+import { keepEpisodes, site } from '@/config'
+import { getArticlesByDates, getRecentArticleDates } from '@/lib/articles'
 import { requireEnv } from '@/lib/env'
 import { buildEpisodesFromArticles } from '@/lib/episodes'
 import { createPodcastStructuredData } from '@/lib/structured-data'
@@ -14,8 +13,8 @@ interface PodcastListProps {
 }
 
 export async function PodcastList({ currentPage }: PodcastListProps) {
-  const pastDays = getPastDays(keepDays)
-  const totalEpisodes = pastDays.length
+  const dates = await getRecentArticleDates(keepEpisodes)
+  const totalEpisodes = dates.length
   const totalPages = Math.max(1, Math.ceil(totalEpisodes / site.pageSize))
   const safePage = Math.min(Math.max(1, currentPage), totalPages)
 
@@ -24,7 +23,7 @@ export async function PodcastList({ currentPage }: PodcastListProps) {
   }
 
   const startIndex = (safePage - 1) * site.pageSize
-  const pageDays = pastDays.slice(startIndex, startIndex + site.pageSize)
+  const pageDays = dates.slice(startIndex, startIndex + site.pageSize)
 
   const posts = await getArticlesByDates(pageDays)
 

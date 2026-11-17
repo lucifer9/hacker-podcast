@@ -3,8 +3,7 @@ import markdownit from 'markdown-it'
 import { NextResponse } from 'next/server'
 import { Podcast } from 'podcast'
 import { podcast, rssEpisodeCount } from '@/config'
-import { getArticlesByDates } from '@/lib/articles'
-import { getPastDays } from '@/lib/date'
+import { getArticlesByDates, getRecentArticleDates } from '@/lib/articles'
 import { requireEnv } from '@/lib/env'
 import { buildAudioUrl } from '@/lib/episodes'
 import { getBaseUrl } from '@/lib/seo'
@@ -42,8 +41,7 @@ export async function GET() {
     webMaster: 'hacker-podcast@agi.li',
   })
 
-  const pastDays = getPastDays(rssEpisodeCount)
-  const posts = await getArticlesByDates(pastDays)
+  const posts = await getArticlesByDates(await getRecentArticleDates(rssEpisodeCount))
 
   const audioSizes = await Promise.all(
     posts.map(async (post) => {

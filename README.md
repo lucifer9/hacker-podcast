@@ -44,6 +44,7 @@
 
 - `articles/{env}/{date}.json`：节目内容
 - `audio/{yyyy}/{mm}/{dd}/{env}/hacker-podcast-{date}.mp3`：节目音频，生产环境由 nginx 以 `/hn-daily/static/` 直接提供
+- 只保留最新 30 期（`config.ts` 的 `keepEpisodes`），每次生成成功后删除更早的节目与音频
 - `runs/{env}/{date}/`：workflow 每一步的 checkpoint 与分段音频，失败重跑时复用，成功后删除
 
 ## 本地开发

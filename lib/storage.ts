@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 
@@ -72,4 +72,45 @@ export async function getAudioSize(audioKey: string): Promise<number | undefined
     }
     throw error
   }
+}
+
+// 已有节目的日期，按新到旧排序
+export async function listArticleDates(runEnv: string): Promise<string[]> {
+  try {
+    const files = await readdir(path.join(dataDir, 'articles', runEnv))
+    return files
+      .filter(file => file.endsWith('.json'))
+      .map(file => file.slice(0, -'.json'.length))
+      .filter(isValidDate)
+      .sort()
+      .reverse()
+  }
+  catch (error) {
+    if (isNotFound(error)) {
+      return []
+    }
+    throw error
+  }
+}
+
+// 删除音频后，逐级删除变空的父目录，直到 audio/ 根目录
+async function removeEmptyParents(file: string): Promise<void> {
+  for (let dir = path.dirname(file); dir.startsWith(`${audioDir}${path.sep}`); dir = path.dirname(dir)) {
+    try {
+      await rmdir(dir)
+    }
+    catch (error) {
+      if (error instanceof Error && 'code' in error && (error.code === 'ENOTEMPTY' || error.code === 'EEXIST')) {
+        return
+      }
+      throw error
+    }
+  }
+}
+
+export async function deleteEpisode(runEnv: string, date: string, audioKey: string): Promise<void> {
+  const audio = audioPath(audioKey)
+  await rm(audio, { force: true })
+  await removeEmptyParents(audio)
+  await rm(articlePath(runEnv, date), { force: true })
 }

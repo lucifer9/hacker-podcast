@@ -4,8 +4,8 @@ import type { Article } from '@/schemas/article'
 import { rm } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { generateText } from 'ai'
-import { podcastTitle } from '@/config'
-import { articlePath, writeFileAtomic } from '@/lib/storage'
+import { keepEpisodes, podcastTitle } from '@/config'
+import { articlePath, deleteEpisode, listArticleDates, readJsonFile, writeFileAtomic } from '@/lib/storage'
 import { articleSchema } from '@/schemas/article'
 import { processAudio } from './audio'
 import { buildContext } from './context'
@@ -175,6 +175,16 @@ async function saveContent(audioKey: string, stories: Story[], contents: Generat
   console.info('save content success')
 }
 
+// 只保留最新 keepEpisodes 期，删除更早节目的内容与音频
+async function pruneOldEpisodes(runEnv: string): Promise<void> {
+  const staleDates = (await listArticleDates(runEnv)).slice(keepEpisodes)
+  for (const date of staleDates) {
+    const article = articleSchema.parse(await readJsonFile(articlePath(runEnv, date)))
+    await deleteEpisode(runEnv, date, article.audio)
+    console.info('pruned old episode', { runEnv, date })
+  }
+}
+
 export async function runHackerNewsWorkflow(env: Env, today: string): Promise<void> {
   const ctx = buildContext(env, today)
   console.info('run HackerNewsWorkflow', { today: ctx.today, runEnv: ctx.runEnv, runDir: ctx.runDir })
@@ -191,4 +201,5 @@ export async function runHackerNewsWorkflow(env: Env, today: string): Promise<vo
 
   await saveContent(audioKey, processed.stories, contents, audioSize, step, ctx)
   await rm(ctx.runDir, { recursive: true, force: true })
+  await pruneOldEpisodes(ctx.runEnv)
 }

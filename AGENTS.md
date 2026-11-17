@@ -94,6 +94,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 - **文章抓取**: 按 Firecrawl（有 key 时）→ Jina → Scrapling `get` → Scrapling `fetch`（隐身浏览器）依次兜底；正文与评论任一成功即可，均失败则跳过该文章（至少保留 1 篇）
 - **重试**: 4xx（除 408/429）与 AI SDK `isRetryable: false` 的错误直接失败，不重试
 - **音频合并**: 本机 `ffmpeg` concat，统一重新编码为 `libmp3lame -q:a 5`
+- **保留策略**: 列表/sitemap 展示最新 `keepEpisodes`（30）期、RSS 展示 `rssEpisodeCount`（10）期，均按已有节目计；workflow 成功后删除更早节目的内容与音频
 - **内容路径**: `data/articles/{env}/{date}.json`
 - **音频路径**: `data/audio/{yyyy}/{mm}/{dd}/{env}/hacker-podcast-{date}.mp3`，生产由 nginx 以 `/hn-daily/static/` 直接提供
 
