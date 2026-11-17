@@ -1,0 +1,9 @@
+[Unit]
+Description=Recover yesterday's Hacker Podcast episode if missing (hourly)
+
+[Timer]
+OnCalendar=hourly
+Unit=hn-daily-workflow@yesterday.service
+
+[Install]
+WantedBy=timers.target

@@ -70,7 +70,7 @@ export const metadata = {
     images: [getAbsoluteUrl(site.seo.defaultImage)],
   },
   icons: {
-    icon: site.favicon,
+    icon: getAbsoluteUrl(site.favicon),
   },
 }
 

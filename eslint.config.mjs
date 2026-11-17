@@ -12,7 +12,6 @@ export default antfu({
   pnpm: false,
   ignores: [
     'components/ui/**/*',
-    'cloudflare-env.d.ts',
     '.codex/**/*',
   ],
   rules: {

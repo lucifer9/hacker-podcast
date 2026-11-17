@@ -1,4 +1,3 @@
-import { env } from 'cloudflare:workers'
 import { redirect } from 'next/navigation'
 import { EpisodeList } from '@/components/episodes/list'
 import { PodcastLayout } from '@/components/podcast/layout'
@@ -6,6 +5,7 @@ import { StructuredData } from '@/components/seo/structured-data'
 import { keepDays, site } from '@/config'
 import { getArticlesByDates } from '@/lib/articles'
 import { getPastDays } from '@/lib/date'
+import { requireEnv } from '@/lib/env'
 import { buildEpisodesFromArticles } from '@/lib/episodes'
 import { createPodcastStructuredData } from '@/lib/structured-data'
 
@@ -28,7 +28,7 @@ export async function PodcastList({ currentPage }: PodcastListProps) {
 
   const posts = await getArticlesByDates(pageDays)
 
-  const episodes = buildEpisodesFromArticles(posts, env.NEXT_STATIC_HOST)
+  const episodes = buildEpisodesFromArticles(posts, requireEnv('NEXT_STATIC_HOST'))
 
   const structuredData = createPodcastStructuredData()
 

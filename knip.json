@@ -6,8 +6,6 @@
     "app/**/route.ts",
     "app/robots.ts",
     "app/sitemap.ts",
-    "proxy.ts",
-    "worker/index.ts",
-    "tests/audio.ts"
+    "workflow/cli.ts"
   ]
 }

@@ -1,4 +1,3 @@
-import { env } from 'cloudflare:workers'
 import { notFound } from 'next/navigation'
 import { EpisodeDetail } from '@/components/episodes/detail'
 import { PodcastLayout } from '@/components/podcast/layout'
@@ -6,6 +5,7 @@ import { StructuredData } from '@/components/seo/structured-data'
 import { podcast, site } from '@/config'
 import { getArticleByDate } from '@/lib/articles'
 import { toIsoDateString } from '@/lib/date'
+import { requireEnv } from '@/lib/env'
 import { buildEpisodeFromArticle } from '@/lib/episodes'
 import { cleanMetadataDescription, getAbsoluteUrl } from '@/lib/seo'
 import { createEpisodeStructuredData } from '@/lib/structured-data'
@@ -24,7 +24,7 @@ export async function generateMetadata({
     return notFound()
   }
 
-  const episode = buildEpisodeFromArticle(post, env.NEXT_STATIC_HOST)
+  const episode = buildEpisodeFromArticle(post, requireEnv('NEXT_STATIC_HOST'))
   const title = episode.title || site.seo.defaultTitle
   const description = cleanMetadataDescription(episode.description || site.seo.defaultDescription)
   const url = `${podcast.base.link}/episode/${episode.id}`
@@ -73,7 +73,7 @@ export default async function PostPage({
     return notFound()
   }
 
-  const episode = buildEpisodeFromArticle(post, env.NEXT_STATIC_HOST)
+  const episode = buildEpisodeFromArticle(post, requireEnv('NEXT_STATIC_HOST'))
   const structuredData = createEpisodeStructuredData(episode, post.updatedAt)
 
   return (

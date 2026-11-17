@@ -37,7 +37,6 @@
     "skipLibCheck": true
   },
   "include": [
-    "cloudflare-env.d.ts",
     "vite-env.d.ts",
     "**/*.ts",
     "**/*.tsx"

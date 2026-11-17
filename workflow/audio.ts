@@ -1,6 +1,9 @@
-import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from 'cloudflare:workers'
-import type { Env, Params, WorkflowContext } from './context'
+import type { WorkflowContext } from './context'
+import type { Step, StepConfig } from './runner'
 import type { Gender } from './tts/types'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
+import { audioPath, writeFileAtomic } from '@/lib/storage'
 import { stepNames } from './names'
 import { synthesize } from './tts'
 import { concatAudioFiles } from './utils'
@@ -10,23 +13,16 @@ interface Conversation {
   text: string
 }
 
-interface AudioSegment {
-  key: string
-  url: string
+const segmentStepConfig: StepConfig = {
+  retries: 5,
+  delayMs: 10_000,
+  timeoutMs: 5 * 60_000,
 }
 
-export interface AudioResult {
-  audioSize: number
-  temporaryKeys: string[]
-}
-
-const audioRetryConfig: WorkflowStepConfig = {
-  retries: {
-    limit: 5,
-    delay: '10 seconds',
-    backoff: 'exponential',
-  },
-  timeout: '3 minutes',
+const mergeStepConfig: StepConfig = {
+  retries: 2,
+  delayMs: 5_000,
+  timeoutMs: 3 * 60_000,
 }
 
 function parseConversations(podcastContent: string): Conversation[] {
@@ -51,60 +47,36 @@ function parseConversations(podcastContent: string): Conversation[] {
   return conversations
 }
 
-export async function processAudio(
-  podcastContent: string,
-  podcastKey: string,
-  step: WorkflowStep,
-  ctx: WorkflowContext,
-  event: WorkflowEvent<Params>,
-): Promise<AudioResult> {
+// 返回合并后音频的字节数
+export async function processAudio(podcastContent: string, audioKey: string, step: Step, ctx: WorkflowContext): Promise<number> {
   const conversations = parseConversations(podcastContent)
-  const browser = ctx.env.BROWSER
-  if (!browser)
-    throw new Error('BROWSER binding is required to merge podcast audio')
+  const segmentsDir = path.join(ctx.runDir, 'segments')
 
-  const segments: AudioSegment[] = []
+  const segments: string[] = []
   for (const [index, conversation] of conversations.entries()) {
-    const segment = await step.do(stepNames.audioSegment(index), { ...audioRetryConfig, timeout: '5 minutes' }, async () => {
+    const segment = await step.do(stepNames.audioSegment(index), segmentStepConfig, async () => {
       console.info('create conversation audio', conversation.text)
       const audio = await synthesize(conversation.text, conversation.gender, ctx.env)
 
       if (!audio.size)
         throw new Error('podcast audio size is 0')
 
-      const key = `tmp/${event.instanceId}/${podcastKey}-${index}.mp3`
-      const url = `${ctx.env.HACKER_PODCAST_R2_BUCKET_URL}/${key}?t=${Date.now()}`
-      await ctx.env.HACKER_PODCAST_R2.put(key, audio)
-      return { key, url }
+      const file = path.join(segmentsDir, `${index}.mp3`)
+      await writeFileAtomic(file, new Uint8Array(await audio.arrayBuffer()))
+      return file
     })
     segments.push(segment)
   }
 
-  if (segments.length !== conversations.length || segments.some(segment => !segment.key || !segment.url))
-    throw new Error('podcast audio segments are incomplete')
+  return await step.do(stepNames.mergeAudioSegments, mergeStepConfig, async () => {
+    const output = audioPath(audioKey)
+    await concatAudioFiles(segments, output, segmentsDir)
 
-  const audioSize = await step.do(stepNames.mergeAudioSegments, audioRetryConfig, async () => {
-    const blob = await concatAudioFiles(
-      segments.map(segment => segment.url),
-      browser,
-      { workerUrl: ctx.env.HACKER_PODCAST_WORKER_URL },
-    )
-    if (!blob.size)
+    const { size } = await stat(output)
+    if (!size)
       throw new Error('merged podcast audio size is 0')
 
-    await ctx.env.HACKER_PODCAST_R2.put(podcastKey, blob)
-    const podcastAudioUrl = `${ctx.env.HACKER_PODCAST_R2_BUCKET_URL}/${podcastKey}?t=${Date.now()}`
-    console.info('podcast audio url', podcastAudioUrl)
-    return blob.size
-  })
-
-  console.info('save podcast to r2 success')
-  return { audioSize, temporaryKeys: segments.map(segment => segment.key) }
-}
-
-export async function cleanupTemporaryAudio(keys: string[], step: WorkflowStep, env: Env): Promise<void> {
-  await step.do(stepNames.cleanupTemporaryAudio, audioRetryConfig, async () => {
-    await Promise.all(keys.map(key => env.HACKER_PODCAST_R2.delete(key)))
-    return 'temporary audio cleaned up'
+    console.info('podcast audio saved', output)
+    return size
   })
 }

@@ -3,17 +3,13 @@ allowBuilds:
   msedge-tts: false
   sharp: true
   simple-git-hooks: true
-  workerd: true
 minimumReleaseAge: 10080
-minimumReleaseAgeExclude:
-  - '@vinext/cloudflare@0.1.1'
 onlyBuiltDependencies:
   - esbuild
   - rclone.js
   - sharp
   - simple-git-hooks
   - unrs-resolver
-  - workerd
 packageExtensions:
   '@vidstack/react@1.15.6':
     dependencies:

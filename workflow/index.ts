@@ -1,28 +1,28 @@
-import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from 'cloudflare:workers'
-import type { Env, GeneratedContents, Params, WorkflowContext } from './context'
+import type { Env, GeneratedContents, WorkflowContext } from './context'
+import type { Step, StepConfig } from './runner'
 import type { Article } from '@/schemas/article'
+import { rm } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { generateText } from 'ai'
-import { WorkflowEntrypoint } from 'cloudflare:workers'
 import { podcastTitle } from '@/config'
+import { articlePath, writeFileAtomic } from '@/lib/storage'
 import { articleSchema } from '@/schemas/article'
-import { cleanupTemporaryAudio, processAudio } from './audio'
+import { processAudio } from './audio'
 import { buildContext } from './context'
 import { stepNames } from './names'
 import { introPrompt, summarizeBlogPrompt, summarizePodcastPrompt, summarizeStoryPrompt } from './prompt'
+import { createStep } from './runner'
 import { getHackerNewsStory, getHackerNewsTopStories } from './utils'
 
-const retryConfig: WorkflowStepConfig = {
-  retries: {
-    limit: 5,
-    delay: '10 seconds',
-    backoff: 'exponential',
-  },
-  timeout: '3 minutes',
+const retryConfig: StepConfig = {
+  retries: 5,
+  delayMs: 10_000,
+  timeoutMs: 3 * 60_000,
 }
 
-const thinkingModelRetryConfig: WorkflowStepConfig = {
+const thinkingModelRetryConfig: StepConfig = {
   ...retryConfig,
-  timeout: '10 minutes',
+  timeoutMs: 10 * 60_000,
 }
 
 function getContentGenerationModel(ctx: WorkflowContext, attempt: number): string {
@@ -33,7 +33,7 @@ function getContentGenerationModel(ctx: WorkflowContext, attempt: number): strin
   return ctx.env.OPENAI_MODEL
 }
 
-async function getTopStories(today: string, isDev: boolean, step: WorkflowStep, env: Env): Promise<Story[]> {
+async function getTopStories(today: string, isDev: boolean, step: Step, env: Env): Promise<Story[]> {
   return await step.do(stepNames.topStories(today), retryConfig, async () => {
     const topStories = await getHackerNewsTopStories(today, env)
 
@@ -47,7 +47,7 @@ async function getTopStories(today: string, isDev: boolean, step: WorkflowStep, 
   })
 }
 
-async function processStories(stories: Story[], step: WorkflowStep, ctx: WorkflowContext): Promise<string[]> {
+async function processStories(stories: Story[], step: Step, ctx: WorkflowContext): Promise<string[]> {
   const summaries: string[] = []
 
   for (const story of stories) {
@@ -70,13 +70,13 @@ async function processStories(stories: Story[], step: WorkflowStep, ctx: Workflo
 
     summaries.push(summary)
 
-    await step.sleep(stepNames.pauseAfterStory(story), ctx.breakTime)
+    await sleep(ctx.breakTimeMs)
   }
 
   return summaries
 }
 
-async function generateContents(allStories: string[], stories: Story[], step: WorkflowStep, ctx: WorkflowContext): Promise<GeneratedContents> {
+async function generateContents(allStories: string[], stories: Story[], step: Step, ctx: WorkflowContext): Promise<GeneratedContents> {
   const podcastContent = await step.do(stepNames.generatePodcastScript, thinkingModelRetryConfig, async ({ attempt }) => {
     const { text, usage, finishReason } = await generateText({
       model: ctx.openai(getContentGenerationModel(ctx, attempt)),
@@ -93,7 +93,7 @@ async function generateContents(allStories: string[], stories: Story[], step: Wo
 
   console.info('podcast content:\n', ctx.isDev ? podcastContent : podcastContent.slice(0, 100))
 
-  await step.sleep(stepNames.pauseAfterPodcastScript, ctx.breakTime)
+  await sleep(ctx.breakTimeMs)
 
   const blogContent = await step.do(stepNames.generateBlogArticle, thinkingModelRetryConfig, async ({ attempt }) => {
     const { text, usage, finishReason } = await generateText({
@@ -111,7 +111,7 @@ async function generateContents(allStories: string[], stories: Story[], step: Wo
 
   console.info('blog content:\n', ctx.isDev ? blogContent : blogContent.slice(0, 100))
 
-  await step.sleep(stepNames.pauseAfterBlogArticle, ctx.breakTime)
+  await sleep(ctx.breakTimeMs)
 
   const introContent = await step.do(stepNames.generateIntro, retryConfig, async () => {
     const { text, usage, finishReason } = await generateText({
@@ -129,7 +129,7 @@ async function generateContents(allStories: string[], stories: Story[], step: Wo
   return { podcastContent, blogContent, introContent }
 }
 
-async function saveContent(contentKey: string, podcastKey: string, stories: Story[], contents: GeneratedContents, audioSize: number, step: WorkflowStep, ctx: WorkflowContext): Promise<void> {
+async function saveContent(audioKey: string, stories: Story[], contents: GeneratedContents, audioSize: number, step: Step, ctx: WorkflowContext): Promise<void> {
   await step.do(stepNames.saveEpisodeContent, retryConfig, async () => {
     const article: Article = articleSchema.parse({
       date: ctx.today,
@@ -138,34 +138,32 @@ async function saveContent(contentKey: string, podcastKey: string, stories: Stor
       podcastContent: contents.podcastContent,
       blogContent: contents.blogContent,
       introContent: contents.introContent,
-      audio: podcastKey,
+      audio: audioKey,
       audioSize,
       updatedAt: Date.now(),
     })
 
-    await ctx.env.HACKER_PODCAST_KV.put(contentKey, JSON.stringify(article))
-
-    return contents.introContent
+    const file = articlePath(ctx.runEnv, ctx.today)
+    await writeFileAtomic(file, JSON.stringify(article))
+    return file
   })
 
-  console.info('save content to kv success')
+  console.info('save content success')
 }
 
-export class HackerNewsWorkflow extends WorkflowEntrypoint<Env, Params> {
-  async run(event: WorkflowEvent<Params>, step: WorkflowStep): Promise<void> {
-    console.info('trigged event: HackerNewsWorkflow', event)
+export async function runHackerNewsWorkflow(env: Env, today: string): Promise<void> {
+  const ctx = buildContext(env, today)
+  console.info('run HackerNewsWorkflow', { today: ctx.today, runEnv: ctx.runEnv, runDir: ctx.runDir })
 
-    const ctx = buildContext(this.env, event)
-    const stories = await getTopStories(ctx.today, ctx.isDev, step, ctx.env)
-    console.info('top stories', ctx.isDev ? stories : JSON.stringify(stories))
+  const step = createStep(ctx.runDir)
+  const stories = await getTopStories(ctx.today, ctx.isDev, step, ctx.env)
+  console.info('top stories', ctx.isDev ? stories : JSON.stringify(stories))
 
-    const allStories = await processStories(stories, step, ctx)
-    const contents = await generateContents(allStories, stories, step, ctx)
-    const contentKey = `content:${ctx.runEnv}:hacker-podcast:${ctx.today}`
-    const podcastKey = `${ctx.today.replaceAll('-', '/')}/${ctx.runEnv}/hacker-podcast-${ctx.today}.mp3`
-    const { audioSize, temporaryKeys } = await processAudio(contents.podcastContent, podcastKey, step, ctx, event)
+  const allStories = await processStories(stories, step, ctx)
+  const contents = await generateContents(allStories, stories, step, ctx)
+  const audioKey = `${ctx.today.replaceAll('-', '/')}/${ctx.runEnv}/hacker-podcast-${ctx.today}.mp3`
+  const audioSize = await processAudio(contents.podcastContent, audioKey, step, ctx)
 
-    await saveContent(contentKey, podcastKey, stories, contents, audioSize, step, ctx)
-    await cleanupTemporaryAudio(temporaryKeys, step, ctx.env)
-  }
+  await saveContent(audioKey, stories, contents, audioSize, step, ctx)
+  await rm(ctx.runDir, { recursive: true, force: true })
 }

@@ -1,0 +1,17 @@
+[Unit]
+Description=Hacker Podcast web (vinext, /hn-daily)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/hacker-podcast
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PORT=3100
+# 只经由本机 nginx 访问，信任其转发头以生成正确的 https 重定向
+Environment=VINEXT_TRUSTED_HOSTS=podcasts.koredump.org
+ExecStart=%h/hacker-podcast/node_modules/.bin/vinext start -H 127.0.0.1
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

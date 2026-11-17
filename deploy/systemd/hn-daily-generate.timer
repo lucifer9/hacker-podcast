@@ -1,0 +1,10 @@
+[Unit]
+Description=Generate today's Hacker Podcast episode (23:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 UTC
+Persistent=true
+Unit=hn-daily-workflow@today.service
+
+[Install]
+WantedBy=timers.target

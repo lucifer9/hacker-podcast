@@ -23,9 +23,9 @@
 
 ## 技术栈
 
-- [vinext](https://github.com/cloudflare/vinext) (Vite + React Server Components) 应用框架
-- Cloudflare Workers 部署和运行环境
-- TTS 语音合成
+- [vinext](https://github.com/cloudflare/vinext) (Vite + React Server Components) 应用框架，以 Node.js 服务器运行
+- 本机 Node.js + ffmpeg，systemd 定时任务，nginx 反向代理
+- TTS 语音合成（默认 Edge TTS）
 - OpenAI API 内容生成
 - Tailwind CSS 样式处理
 - shadcn-ui 组件库
@@ -34,84 +34,56 @@
 
 1. 定时抓取 Hacker News 热门文章
 2. 使用 AI 生成中文摘要和播报文稿
-3. 通过 TTS 转换为音频。
-4. 存储到 Cloudflare R2 和 KV
+3. 通过 TTS 转换为分段音频，再用本机 ffmpeg 合并
+4. 存储到本地 `data/` 目录
 5. 通过 RSS feed 和网页提供访问
+
+## 数据目录
+
+默认为项目下的 `data/`，可用 `DATA_DIR` 修改：
+
+- `articles/{env}/{date}.json`：节目内容
+- `audio/{yyyy}/{mm}/{dd}/{env}/hacker-podcast-{date}.mp3`：节目音频，生产环境由 nginx 以 `/hn-daily/static/` 直接提供
+- `runs/{env}/{date}/`：workflow 每一步的 checkpoint 与分段音频，失败重跑时复用，成功后删除
 
 ## 本地开发
 
-> 项目由一个 Worker 和 Web 程序组成，Worker 负责抓取数据，处理音频。使用了 Cloudflare 的 R2 存储、 KV 存储、工作流和浏览器呈现。
-> Web 程序负责展示数据和提供 RSS 订阅。Web 程序使用 vinext 开发，通过 Cloudflare Vite 插件部署到 Workers。
-
-1. 安装依赖:
+1. 安装依赖：
 
 ```bash
 pnpm install
 ```
 
-2. 配置环境变量:
+2. 配置环境变量：复制 `.env.example` 为 `.env` 并填写。本地开发时把 `NEXT_PUBLIC_BASE_URL`、`NEXT_STATIC_HOST` 改为 `http://localhost:3000/hn-daily`、`http://localhost:3000/hn-daily/static`。
+
+3. 运行：
 
 ```bash
-# .env.local
-NODE_ENV=development
-NEXT_STATIC_HOST=http://localhost:3000/static
+# 生成一期节目；NODE_ENV=development 时只处理 1 篇文章，数据写入 development 环境
+NODE_ENV=development pnpm workflow --date today
+# 可选参数：--date today|yesterday|YYYY-MM-DD，--if-missing（已存在则跳过）
 
-# worker/.env.local
-NODE_ENV=development
-HACKER_PODCAST_WORKER_URL=https://you-worker-url
-HACKER_PODCAST_R2_BUCKET_URL=https://your-bucket-url
-OPENAI_API_KEY=your_api_key
-OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_MODEL=gpt-4.1
-# 可选：额外的请求头，JSON 对象格式
-OPENAI_HEADERS='{"x-opencode-session":"your-session-id"}'
-```
-
-3. 启动开发服务器:
-
-```bash
-# 开发工作流
-pnpm dev:worker
-# curl -X POST http://localhost:8787 # 手动触发工作流
-
-# 开发 Web 页面
+# 开发 Web 页面（读取 development 环境的数据）
 pnpm dev
 ```
 
-> 注意：
->
-> - 本地运行工作流时，Edge TTS 转换音频可能会卡住。建议直接注释该部分代码进行调试。
-> - 由于合并音频需要使用 Cloudflare 的浏览器端呈现，不支持本地开发，需要远程调试。可以使用 `pnpm tests` 进行测试。
+## 部署（本机）
 
-## 部署
-
-项目使用 Cloudflare Workers 部署:
-
-1. 创建 R2 文件存储桶, 绑定域名后，修改 `NEXT_STATIC_HOST` 和 `HACKER_PODCAST_R2_BUCKET_URL` 变量。
-2. 创建 KV 存储空间
-3. 修改 `wrangler.jsonc` 中 KV 和 R2 的值
-4. 使用 `wrangler` 脚手架配置线上环境的环境变量:
+1. 构建：`pnpm build`（`NEXT_PUBLIC_*` 在构建时内联，修改后需重新构建）
+2. 安装 systemd user unit（需要开启 linger：`loginctl enable-linger`）：
 
 ```bash
-# 更新 Worker 的私有变量
-pnpx wrangler secret put --cwd worker HACKER_PODCAST_WORKER_URL # 绑定域名后，修改为绑定域名
-pnpx wrangler secret put --cwd worker HACKER_PODCAST_R2_BUCKET_URL
-pnpx wrangler secret put --cwd worker OPENAI_API_KEY
-pnpx wrangler secret put --cwd worker OPENAI_BASE_URL
-pnpx wrangler secret put --cwd worker OPENAI_MODEL
-pnpx wrangler secret put --cwd worker OPENAI_HEADERS # JSON 对象，如 {"x-opencode-session":"..."}
-
-# 更新 Web 程序的私有变量
-pnpx wrangler secret put NODE_ENV # 建议 production
-pnpx wrangler secret put NEXT_PUBLIC_BASE_URL # Web 服务地址
-pnpx wrangler secret put NEXT_STATIC_HOST # 绑定域名后，修改为绑定域名
+for u in deploy/systemd/*; do systemctl --user link "$PWD/$u"; done
+systemctl --user daemon-reload
+systemctl --user enable --now hn-daily-web.service hn-daily-generate.timer hn-daily-recover.timer
 ```
 
-```bash
-# 记得恢复注释：wrangler.jsonc 中的 workflows 相关配置
-pnpm deploy:worker
-pnpm run deploy
-```
+- `hn-daily-web.service`：`vinext start`，监听 `127.0.0.1:3100`
+- `hn-daily-generate.timer`：每天 23:30 UTC 生成当天节目
+- `hn-daily-recover.timer`：每小时检查昨天的节目，缺失则补跑
+- 两个定时任务通过 `flock` 互斥，同一时间只运行一个 workflow
+
+3. nginx：将 `/hn-daily/static/` 指向 `data/audio/`，其余 `/hn-daily` 请求反代到 `127.0.0.1:3100`。
 
 ## 致谢
 

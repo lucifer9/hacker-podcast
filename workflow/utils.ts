@@ -1,6 +1,12 @@
-import puppeteer from '@cloudflare/puppeteer'
+import { execFile } from 'node:child_process'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import process from 'node:process'
+import { promisify } from 'node:util'
 import * as cheerio from 'cheerio'
 import { $fetch } from 'ofetch'
+
+const execFileAsync = promisify(execFile)
 
 interface ContentSelector {
   include?: string
@@ -165,33 +171,32 @@ export async function getHackerNewsStory(story: Story, maxTokens: number, { JINA
   return blocks.filter(Boolean).join('\n\n---\n\n')
 }
 
-export async function concatAudioFiles(audioFiles: string[], BROWSER: Fetcher, { workerUrl }: { workerUrl: string }): Promise<Blob> {
-  const browser = await puppeteer.launch(BROWSER)
-  try {
-    const page = await browser.newPage()
-    await page.goto(`${workerUrl}/audio`)
+// 使用本机 ffmpeg 合并分段音频，统一重新编码以兼容不同 TTS 提供商的输出参数
+export async function concatAudioFiles(inputs: string[], output: string, workDir: string): Promise<void> {
+  const listFile = path.join(workDir, 'concat.txt')
+  await writeFile(listFile, inputs.map(file => `file '${file.replaceAll('\'', '\'\\\'\'')}'`).join('\n'))
 
-    console.info('start concat audio files', audioFiles)
-    const fileUrl = await page.evaluate(async (audioFiles) => {
-      // 此处 JS 运行在浏览器中
-      // @ts-expect-error 浏览器内的对象
-      const blob = await concatAudioFilesOnBrowser(audioFiles)
-
-      const result = new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onloadend = () => resolve(reader.result)
-        reader.onerror = reject
-        reader.readAsDataURL(blob)
-      })
-      return await result
-    }, audioFiles) as string
-
-    console.info('concat audio files result', fileUrl.substring(0, 100))
-
-    const response = await fetch(fileUrl)
-    return await response.blob()
-  }
-  finally {
-    await browser.close()
-  }
+  await mkdir(path.dirname(output), { recursive: true })
+  const tmp = `${output}.${process.pid}.tmp`
+  console.info('start concat audio files', inputs.length)
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    listFile,
+    '-c:a',
+    'libmp3lame',
+    '-q:a',
+    '5',
+    '-f',
+    'mp3',
+    tmp,
+  ])
+  await rename(tmp, output)
 }

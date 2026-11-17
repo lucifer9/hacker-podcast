@@ -1,12 +1,14 @@
-import { env } from 'cloudflare:workers'
+import process from 'node:process'
 import markdownit from 'markdown-it'
 import { NextResponse } from 'next/server'
 import { Podcast } from 'podcast'
 import { podcast, rssEpisodeCount } from '@/config'
 import { getArticlesByDates } from '@/lib/articles'
 import { getPastDays } from '@/lib/date'
+import { requireEnv } from '@/lib/env'
 import { buildAudioUrl } from '@/lib/episodes'
 import { getBaseUrl } from '@/lib/seo'
+import { getAudioSize } from '@/lib/storage'
 
 const md = markdownit()
 
@@ -14,6 +16,8 @@ export const revalidate = 3600
 
 export async function GET() {
   const baseUrl = getBaseUrl()
+  const staticHost = requireEnv('NEXT_STATIC_HOST')
+  const trackingImage = process.env.NEXT_TRACKING_IMAGE
 
   // 如果没有缓存，生成新的响应
   const feed = new Podcast({
@@ -47,8 +51,7 @@ export async function GET() {
         return post.audioSize
       }
 
-      const audioInfo = await env.HACKER_PODCAST_R2.head(post.audio)
-      return audioInfo?.size
+      return await getAudioSize(post.audio)
     }),
   )
 
@@ -62,7 +65,7 @@ export async function GET() {
     const blogContentHtml = md.render(post.blogContent || '')
     const finalContent = `
       <div>${blogContentHtml}<hr/>${linkContent}</div>
-      ${env.NEXT_TRACKING_IMAGE ? `<img src="${env.NEXT_TRACKING_IMAGE}/${post.date}" alt="" width="1" height="1" loading="lazy" aria-hidden="true" style="opacity: 0;pointer-events: none;" />` : ''}
+      ${trackingImage ? `<img src="${trackingImage}/${post.date}" alt="" width="1" height="1" loading="lazy" aria-hidden="true" style="opacity: 0;pointer-events: none;" />` : ''}
     `
 
     feed.addItem({
@@ -73,7 +76,7 @@ export async function GET() {
       guid: `/episode/${post.date}`,
       date: new Date(post.updatedAt ?? post.date),
       enclosure: {
-        url: buildAudioUrl(env.NEXT_STATIC_HOST, post.audio, post.updatedAt),
+        url: buildAudioUrl(staticHost, post.audio, post.updatedAt),
         type: 'audio/mpeg',
         size: audioSize,
       },

@@ -1,7 +1,6 @@
 {
   "files.associations": {
-    "wrangler.json": "jsonc",
-    ".dev.vars": "dotenv"
+    ".env": "dotenv"
   },
   // Disable the default formatter, use eslint instead
   "prettier.enable": false,

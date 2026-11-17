@@ -4,30 +4,26 @@
 
 ## 项目概述
 
-Hacker Podcast — 基于 AI 的中文播客生成器，自动抓取 Hacker News 每日热门文章，生成中文摘要并转换为音频播客。部署于 Cloudflare Workers。
+Hacker Podcast — 基于 AI 的中文播客生成器，自动抓取 Hacker News 每日热门文章，生成中文摘要并转换为音频播客。运行于本机 Node.js（systemd + nginx），访问地址 `https://podcasts.koredump.org/hn-daily`。
 
 ## 技术栈
 
-- **框架**: vinext (Vite-based Next.js for Cloudflare Workers) + React 19
+- **框架**: vinext (Vite-based Next.js) + React 19，`vinext start` 以 Node 服务器运行
 - **语言**: TypeScript 严格模式 + Zod 运行时验证
 - **样式**: Tailwind CSS 4 + shadcn/ui
 - **状态管理**: `@tanstack/react-store`（stores/ 目录）
-- **基础设施**: Cloudflare Workers / KV / R2 / Workflows / Browser Rendering
-- **包管理**: pnpm 11.0.8
+- **基础设施**: 本机 Node.js + ffmpeg，本地文件存储（`data/`），systemd user timer，nginx
+- **包管理**: pnpm 11.6.0
 
 ## 开发命令
 
 ```bash
 pnpm dev                    # vinext 开发服务器 (端口 3000)
 pnpm build                  # 构建应用
-pnpm deploy                 # 部署完整应用
+pnpm start                  # 生产服务器 (vinext start)
 pnpm typecheck              # tsc --noEmit 类型检查
 pnpm lint:fix               # 自动修复 ESLint 问题 (优先使用)
-pnpm dev:worker             # Worker 开发服务器 (端口 8787)
-pnpm deploy:worker          # 部署 Worker
-pnpm logs:worker            # 实时查看 Worker 日志
-pnpm tests                  # 集成测试 (需远程 Cloudflare 环境)
-pnpm cf-typegen             # 生成 Cloudflare 类型定义
+pnpm workflow --date today  # 运行 workflow（tsx，读取 .env）；--date today|yesterday|YYYY-MM-DD，--if-missing
 ```
 
 **验证变更顺序**: `pnpm lint:fix` → `pnpm typecheck` → `pnpm build`
@@ -40,10 +36,8 @@ npx eslint path/to/file.ts --fix
 
 ### 测试说明
 
-- **没有单元测试框架**，仅有基于 wrangler 的集成测试
-- `pnpm tests` 实际运行 `wrangler dev --cwd tests --remote`，需要远程 Cloudflare 环境
-- 测试文件位于 `tests/audio.ts`，测试音频合并功能
-- 本地无法运行测试，**验证代码变更应使用 `pnpm lint` 和 `pnpm build`**
+- **没有测试框架**，验证代码变更使用 `pnpm lint` / `pnpm typecheck` / `pnpm build`
+- workflow 端到端验证：`NODE_ENV=development pnpm workflow --date today`（只处理 1 篇文章，写入 development 环境数据）
 
 ## 项目结构
 
@@ -55,12 +49,14 @@ app/                    # App Router 页面 (页面组件默认导出)
 ├── sitemap.ts          # 站点地图
 ├── robots.ts           # robots.txt
 └── layout.tsx          # 根布局
-worker/                 # Cloudflare Worker 入口 (独立 wrangler.jsonc，cron 触发)
-workflow/               # 工作流引擎 (抓取、AI 摘要、TTS)
-├── index.ts            # HackerNewsWorkflow 入口
+workflow/               # 工作流引擎 (抓取、AI 摘要、TTS、ffmpeg 合并)
+├── cli.ts              # 命令行入口 (pnpm workflow)
+├── index.ts            # runHackerNewsWorkflow
+├── runner.ts           # 步骤执行器：重试、超时、checkpoint
 ├── prompt.ts           # AI 提示词
-├── tts.ts              # TTS 多提供商适配（含 edge/ark/mimo/minimax/murf 等）
-└── utils.ts            # 工具函数
+├── tts/                # TTS 多提供商适配（含 edge/ark/mimo/minimax/murf 等）
+└── utils.ts            # 抓取与 ffmpeg 合并
+deploy/systemd/         # systemd user unit（web 服务与定时任务）
 components/
 ├── ui/                 # shadcn/ui (ESLint 忽略，勿手动修改)
 └── podcast/            # 播客业务组件
@@ -69,12 +65,11 @@ hooks/                  # React 自定义 Hook
 types/                  # TypeScript 类型定义
 ├── *.d.ts              # 全局声明 (无需 import/export)
 └── *.ts                # 显式导出的类型
-lib/                    # 工具函数
+lib/                    # 工具函数（storage.ts 为本地文件存储，env.ts 读取环境变量）
 config.ts               # 应用配置 (播客信息、站点设置)
-vite.config.ts          # Vite + vinext + Cloudflare 插件配置
-next.config.mjs         # vinext 读取的重写规则 (/blog.xml → /rss.xml)
-wrangler.jsonc          # 主应用 Cloudflare 配置 (KV/R2 remote: true)
-worker/wrangler.jsonc   # Worker Cloudflare 配置 (含 cron、Browser Rendering)
+vite.config.ts          # Vite + vinext 配置
+next.config.mjs         # basePath (/hn-daily) 与重写规则 (/blog.xml → /rss.xml)
+.env.example            # 环境变量模板（.env 不入库）
 ```
 
 ## vinext 关键差异 (非标准 Next.js)
@@ -82,22 +77,23 @@ worker/wrangler.jsonc   # Worker Cloudflare 配置 (含 cron、Browser Rendering
 vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注意：
 
 1. 构建使用 Vite，配置在 `vite.config.ts` 中，**不支持 webpack/Turbopack**
-2. 环境变量通过 `import { env } from 'cloudflare:workers'` 获取，**不用 `process.env`**
+2. 服务端环境变量通过 `process.env` 读取（`import process from 'node:process'`），必填项用 `lib/env.ts` 的 `requireEnv`；`vinext start/dev` 会自动加载 `.env`
 3. `next/image` 无构建时优化，远程图片推荐 `@unpic/react`（若需要）
 4. `runtime` 和 `preferredRegion` 路由段配置被忽略
-5. CLI 命令: `vinext dev` / `vinext build` / `vinext deploy`
-6. `tsconfig.json` 中 `next/*` 路径别名映射到 vinext 的 shim 实现
+5. CLI 命令: `vinext dev` / `vinext build` / `vinext start`
+6. `basePath` 为 `/hn-daily`：`next/link`、`redirect()` 会自动加前缀；metadata、`<Image>` 等需要绝对地址时用 `lib/seo.ts` 的 `getAbsoluteUrl`
+7. `tsconfig.json` 中 `next/*` 路径别名映射到 vinext 的 shim 实现
 
 ## Workflow 架构要点
 
-- **触发**: Worker cron `30 23 * * *` UTC → 触发 `HackerNewsWorkflow`
+- **触发**: systemd timer，`hn-daily-generate.timer` 每天 23:30 UTC 生成当天；`hn-daily-recover.timer` 每小时补跑缺失的昨天；`flock` 保证同时只运行一个
+- **Checkpoint**: 每步结果存于 `data/runs/{env}/{date}/steps/`，失败重跑时复用，成功后删除整个目录
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **TTS 对话格式**: 每行以 `男:` 或 `女:` 开头，workflow 按此切分并选择对应声音
 - **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`volcengine` 等
-- **音频合并**: 依赖 Cloudflare Browser Rendering（BROWSER binding），无此 binding 则跳过
-- **KV key 格式**: `content:{env}:hacker-podcast:{date}`（如 `content:production:hacker-podcast:2025-01-01`）
-- **R2 路径格式**: `{date}/{env}/hacker-podcast-{date}.mp3`
-- **本地 TTS 限制**: Edge TTS 在本地可能卡住，调试时注释掉 TTS 代码
+- **音频合并**: 本机 `ffmpeg` concat，统一重新编码为 `libmp3lame -q:a 5`
+- **内容路径**: `data/articles/{env}/{date}.json`
+- **音频路径**: `data/audio/{yyyy}/{mm}/{dd}/{env}/hacker-podcast-{date}.mp3`，生产由 nginx 以 `/hn-daily/static/` 直接提供
 
 ### Workflow 所需环境变量
 
@@ -107,8 +103,6 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 | `OPENAI_API_KEY`                             | LLM API Key                                                  | ✓    |
 | `OPENAI_MODEL`                               | 主模型                                                       | ✓    |
 | `OPENAI_HEADERS`                             | 额外请求头，JSON 对象，如 `{"x-opencode-session":"..."}`     | -    |
-| `HACKER_PODCAST_WORKER_URL`                  | Worker 公开 URL                                              | ✓    |
-| `HACKER_PODCAST_R2_BUCKET_URL`               | R2 Bucket 公开 URL                                           | ✓    |
 | `OPENAI_THINKING_MODEL`                      | 思考模型（可选，用于播客/博客内容）                          | -    |
 | `OPENAI_MAX_TOKENS`                          | 最大 token 数，默认 4096                                     | -    |
 | `JINA_KEY`                                   | Jina API Key（文章抓取备用）                                 | -    |
@@ -116,7 +110,9 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 | `TTS_API_KEY` / `TTS_API_URL` / `TTS_API_ID` | TTS 凭证和接口配置                                           | -    |
 | `TTS_MODEL`                                  | TTS 模型；ark 默认 `seed-tts-2.0`，mimo 默认 `mimo-v2.5-tts` | -    |
 | `MAN_VOICE_ID` / `WOMAN_VOICE_ID`            | 声音 ID                                                      | -    |
-| `AUDIO_SPEED`                                | 语速；ark 使用 0.5～2 倍率                                   | -    |
+| `AUDIO_SPEED`                                | 语速；edge 为 SSML 相对值如 `+10%`，ark 使用 0.5～2 倍率     | -    |
+
+站点变量：`NEXT_PUBLIC_BASE_URL`（构建时内联）、`NEXT_STATIC_HOST`（必填）、`NEXT_TRACKING_IMAGE`（可选）、`DATA_DIR`（默认 `./data`）。完整模板见 `.env.example`。
 
 ## 代码风格规范
 
@@ -124,7 +120,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 
 - 2 空格缩进，LF 换行，UTF-8 编码
 - ESLint 使用 `@antfu/eslint-config` (含 formatters + react + better-tailwindcss)
-- ESLint 忽略: `components/ui/**/*`、`cloudflare-env.d.ts`、`.codex/**/*`
+- ESLint 忽略: `components/ui/**/*`、`.codex/**/*`
 - 预提交钩子: simple-git-hooks → lint-staged → `eslint --fix`
 
 ### 导入规范
@@ -172,21 +168,21 @@ catch (error) {
 }
 ```
 
-### Cloudflare Workers 环境
+### 存储与环境变量
 
 ```typescript
-import { env } from 'cloudflare:workers'
+import { requireEnv } from '@/lib/env'
+import { articlePath, readJsonFile } from '@/lib/storage'
 
-const kv = env.HACKER_PODCAST_KV
-const r2 = env.HACKER_PODCAST_R2
-// ISR 重验证
+const staticHost = requireEnv('NEXT_STATIC_HOST')
+// ISR 重验证（Node 服务器使用内存缓存）
 export const revalidate = 600
 ```
 
 ## 重要注意事项
 
-1. **这不是标准 Next.js** — 使用 vinext，命令为 `vinext dev/build/deploy`
-2. **两个独立 wrangler 配置** — 根目录 `wrangler.jsonc` 是主应用，`worker/wrangler.jsonc` 是 cron Worker
+1. **这不是标准 Next.js** — 使用 vinext，命令为 `vinext dev/build/start`
+2. **部署** — `pnpm build` 后 `systemctl --user restart hn-daily-web`；nginx 配置在 `~/work/nginx_stream.conf`（SNI 分流）与 `~/work/nginx_http.conf`
 3. **构建容错** — TypeScript 错误不会阻断构建，但 `pnpm typecheck` 会报错
 4. **勿修改 `components/ui/`** — 由 shadcn/ui 生成，ESLint 已忽略
-5. **`next.config.mjs` 仍有效** — vinext 读取此文件中的 `rewrites` 配置
+5. **`next.config.mjs` 仍有效** — vinext 读取此文件中的 `basePath` 与 `rewrites` 配置

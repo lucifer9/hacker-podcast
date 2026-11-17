@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  basePath: '/hn-daily',
   rewrites: () => [
     {
       source: '/blog.xml',

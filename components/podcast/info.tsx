@@ -13,6 +13,7 @@ import { Waveform } from '@/components/common/waveform'
 import { SpotifyIcon } from '@/components/icons/spotify'
 import { XYZIcon } from '@/components/icons/xyz'
 import { podcast, site } from '@/config'
+import { getAbsoluteUrl } from '@/lib/seo'
 import { cn } from '@/lib/utils'
 
 interface PlatformConfig {
@@ -60,7 +61,7 @@ export function PodcastInfo() {
   const descriptionContentId = useId()
   const { title, description, cover } = podcast.base
   const coverAlt = `${title} 封面`
-  const coverSrc = new URL(cover, podcast.base.link).toString()
+  const coverSrc = getAbsoluteUrl(cover)
   const homeLinkTitle = `返回首页：${title}`
   const shouldTruncate = description.length > site.defaultDescriptionLength
   const markdownComponents = {

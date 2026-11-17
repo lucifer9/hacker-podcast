@@ -41,11 +41,9 @@ next-env.d.ts
 
 .vinext
 
-# wrangler
-.wrangler
-
-# dev.vars
-.dev.vars
+# local env & data
+.env
+/data/
 .claude/
 
 .agents/
