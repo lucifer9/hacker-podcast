@@ -88,8 +88,8 @@ systemctl --user enable --now hn-daily-web.service hn-daily-generate.timer hn-da
 ```
 
 - `hn-daily-web.service`：`vinext start`，监听 `127.0.0.1:3100`
-- `hn-daily-generate.timer`：每天 23:30 UTC 生成当天节目
-- `hn-daily-recover.timer`：每小时检查昨天的节目，缺失则补跑
+- `hn-daily-generate.timer`：每天 00:00 UTC 生成刚结束的前一天（UTC）的节目
+- `hn-daily-recover.timer`：每天 18:00 CST 检查前一天的节目，缺失则补跑
 - 两个定时任务通过 `flock` 互斥，同一时间只运行一个 workflow
 
 3. nginx：将 `/hn-daily/static/` 指向 `data/audio/`，其余 `/hn-daily` 请求反代到 `127.0.0.1:3100`。

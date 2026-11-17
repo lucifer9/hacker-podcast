@@ -1,10 +1,11 @@
 [Unit]
-Description=Generate today's Hacker Podcast episode (23:30 UTC)
+Description=Generate the previous UTC day's Hacker Podcast episode (00:00 UTC)
 
 [Timer]
-OnCalendar=*-*-* 23:30:00 UTC
+# 00:00 UTC 时前一天的 HN 首页已完整，生成刚结束的那一天
+OnCalendar=*-*-* 00:00:00 UTC
 Persistent=true
-Unit=hn-daily-workflow@today.service
+Unit=hn-daily-workflow@yesterday.service
 
 [Install]
 WantedBy=timers.target
