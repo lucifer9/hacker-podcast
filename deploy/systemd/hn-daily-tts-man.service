@@ -1,0 +1,13 @@
+[Unit]
+Description=Hacker Podcast Qwen3-TTS 男声（yunyang 克隆，端口 18090）
+# 由 hn-daily-workflow@ 通过 Wants= 拉起，workflow 结束后自动停止以释放内存
+StopWhenUnneeded=yes
+
+[Service]
+Type=simple
+WorkingDirectory=%h/qwen3-tts
+# Neoverse-N1 实测：int8 decoder 卷积使 RTF 2.0 → 1.86，波形误差 -62.6 dBFS
+Environment=QWEN_SD_INT8=1
+ExecStart=%h/qwen3-tts/qwen_tts -d %h/qwen3-tts/qwen3-tts-1.7b --int8 --load-voice %h/qwen3-tts/voices/yunyang.bin --xvector-only --max-request-seconds 120 --serve 18090 --silent
+Restart=on-failure
+RestartSec=5s

@@ -90,7 +90,8 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 - **Checkpoint**: 每步结果存于 `data/runs/{env}/{date}/steps/`，失败重跑时复用，成功后删除整个目录
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **TTS 对话格式**: 每行以 `男:` 或 `女:` 开头，workflow 按此切分并选择对应声音
-- **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`volcengine` 等
+- **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`qwen`、`volcengine` 等
+- **qwen（本机 Qwen3-TTS）**: 引擎在 `~/qwen3-tts`（`make blas` 编译，1.7B CustomVoice + `--int8`）；男女声为 Edge Yunyang/Xiaoxiao 的 x-vector 克隆（`voices/*.bin`）。一个 `--serve` 进程只能加载一种克隆声音，所以男女各一个 systemd 服务（`hn-daily-tts-man` 端口 18090、`hn-daily-tts-woman` 端口 18091），由 workflow 单元 `Wants=` 拉起、结束后 `StopWhenUnneeded` 停止；`MAN_VOICE_ID`/`WOMAN_VOICE_ID` 填服务地址（默认即上述端口）。单元启用 `QWEN_SD_INT8=1`（Neoverse-N1 实测 RTF 2.0 → 1.86），一期约 28～32 分钟。`~/qwen3-tts/qwen_tts_server.c` 有本地补丁：监听地址改为 `127.0.0.1`（上游固定 `0.0.0.0`），更新上游后需重新打补丁并 `make blas`
 - **文章抓取**: 按 Firecrawl（有 key 时）→ Jina → Scrapling `get` → Scrapling `fetch`（隐身浏览器）依次兜底；正文与评论任一成功即可，均失败则跳过该文章（至少保留 1 篇）
 - **重试**: 4xx（除 408/429）与 AI SDK `isRetryable: false` 的错误直接失败，不重试
 - **音频合并**: 本机 `ffmpeg` concat，统一重新编码为 `libmp3lame -q:a 5`
@@ -112,8 +113,8 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 | `TTS_PROVIDER`                               | TTS 提供商，如 `ark`（默认 edge）                            | -    |
 | `TTS_API_KEY` / `TTS_API_URL` / `TTS_API_ID` | TTS 凭证和接口配置                                           | -    |
 | `TTS_MODEL`                                  | TTS 模型；ark 默认 `seed-tts-2.0`，mimo 默认 `mimo-v2.5-tts` | -    |
-| `MAN_VOICE_ID` / `WOMAN_VOICE_ID`            | 声音 ID                                                      | -    |
-| `AUDIO_SPEED`                                | 语速；edge 为 SSML 相对值如 `+10%`，ark 使用 0.5～2 倍率     | -    |
+| `MAN_VOICE_ID` / `WOMAN_VOICE_ID`            | 声音 ID；qwen 为对应服务地址，如 `http://127.0.0.1:18090`    | -    |
+| `AUDIO_SPEED`                                | 语速；edge 为 SSML 相对值如 `+10%`，ark/qwen 使用倍率        | -    |
 
 站点变量：`NEXT_PUBLIC_BASE_URL`（构建时内联）、`NEXT_STATIC_HOST`（必填）、`NEXT_TRACKING_IMAGE`（可选）、`DATA_DIR`（默认 `./data`）。完整模板见 `.env.example`。
 
