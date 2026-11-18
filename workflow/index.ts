@@ -32,12 +32,19 @@ const thinkingModelRetryConfig: StepConfig = {
   timeoutMs: 10 * 60_000,
 }
 
-function getContentGenerationModel(ctx: WorkflowContext, attempt: number): string {
-  if (ctx.env.OPENAI_THINKING_MODEL && attempt <= 2) {
-    return ctx.env.OPENAI_THINKING_MODEL
+// 前两次用思考模型（及其 reasoning effort），之后回退主模型
+function getContentGenerationModel(ctx: WorkflowContext, attempt: number) {
+  const { OPENAI_THINKING_MODEL, OPENAI_THINKING_REASONING_EFFORT } = ctx.env
+  if (OPENAI_THINKING_MODEL && attempt <= 2) {
+    return {
+      model: ctx.openai(OPENAI_THINKING_MODEL),
+      providerOptions: OPENAI_THINKING_REASONING_EFFORT
+        ? { openai: { reasoningEffort: OPENAI_THINKING_REASONING_EFFORT } }
+        : undefined,
+    }
   }
 
-  return ctx.env.OPENAI_MODEL
+  return { model: ctx.openai(ctx.env.OPENAI_MODEL) }
 }
 
 async function getTopStories(today: string, isDev: boolean, step: Step, env: Env): Promise<Story[]> {
@@ -103,7 +110,7 @@ async function processStories(stories: Story[], step: Step, ctx: WorkflowContext
 async function generateContents(allStories: string[], stories: Story[], step: Step, ctx: WorkflowContext): Promise<GeneratedContents> {
   const podcastContent = await step.do(stepNames.generatePodcastScript, thinkingModelRetryConfig, async ({ attempt }) => {
     const { text, usage, finishReason } = await generateText({
-      model: ctx.openai(getContentGenerationModel(ctx, attempt)),
+      ...getContentGenerationModel(ctx, attempt),
       system: summarizePodcastPrompt,
       prompt: allStories.join('\n\n---\n\n'),
       maxOutputTokens: ctx.maxTokens,
@@ -121,7 +128,7 @@ async function generateContents(allStories: string[], stories: Story[], step: St
 
   const blogContent = await step.do(stepNames.generateBlogArticle, thinkingModelRetryConfig, async ({ attempt }) => {
     const { text, usage, finishReason } = await generateText({
-      model: ctx.openai(getContentGenerationModel(ctx, attempt)),
+      ...getContentGenerationModel(ctx, attempt),
       system: summarizeBlogPrompt,
       prompt: `<stories>${JSON.stringify(stories)}</stories>\n\n---\n\n${allStories.join('\n\n---\n\n')}`,
       maxOutputTokens: ctx.maxTokens,

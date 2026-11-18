@@ -108,6 +108,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 | `OPENAI_MODEL`                               | 主模型                                                       | ✓    |
 | `OPENAI_HEADERS`                             | 额外请求头，JSON 对象，如 `{"x-opencode-session":"..."}`     | -    |
 | `OPENAI_THINKING_MODEL`                      | 思考模型（可选，用于播客/博客内容）                          | -    |
+| `OPENAI_THINKING_REASONING_EFFORT`           | 思考模型的 `reasoning_effort`，如 `medium`；不填由服务端决定 | -    |
 | `OPENAI_MAX_TOKENS`                          | 最大 token 数，默认 4096                                     | -    |
 | `JINA_KEY`                                   | Jina API Key（文章抓取备用）                                 | -    |
 | `TTS_PROVIDER`                               | TTS 提供商，如 `ark`（默认 edge）                            | -    |

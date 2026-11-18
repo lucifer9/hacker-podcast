@@ -11,6 +11,7 @@ const envSchema = z.object({
   OPENAI_MODEL: z.string().min(1),
   OPENAI_HEADERS: optionalString,
   OPENAI_THINKING_MODEL: optionalString,
+  OPENAI_THINKING_REASONING_EFFORT: optionalString,
   OPENAI_MAX_TOKENS: optionalString,
   JINA_KEY: optionalString,
   FIRECRAWL_KEY: optionalString,
