@@ -8,6 +8,10 @@ Type=simple
 WorkingDirectory=%h/qwen3-tts
 # Neoverse-N1 实测：int8 decoder 卷积使 RTF 2.0 → 1.86，波形误差 -62.6 dBFS
 Environment=QWEN_SD_INT8=1
-ExecStart=%h/qwen3-tts/qwen_tts -d %h/qwen3-tts/qwen3-tts-1.7b --int8 --load-voice %h/qwen3-tts/voices/xiaoxiao.bin --xvector-only --max-request-seconds 120 --serve 18091 --silent
+# --emo-ref 给每句加一段 Edge Xiaoxiao 原声（voices/xiaoxiao_ref.wav，文本见同名 .txt）作 ICL 前缀，
+# 稳住短句的音高和语速。前缀让 talker prefill 变长，而服务默认把 OpenBLAS 限为 1 线程，
+# 放开后每句耗时 28～40s → 14～27s（输出差异约 -84 dB）
+Environment=QWEN_BLAS_OWN=0
+ExecStart=%h/qwen3-tts/qwen_tts -d %h/qwen3-tts/qwen3-tts-1.7b --int8 --load-voice %h/qwen3-tts/voices/xiaoxiao.bin --xvector-only --emo-ref %h/qwen3-tts/voices/xiaoxiao_ref.wav --emo-ref-text "今天这期我们聊聊本地大模型。很多人关心，家里的电脑能不能跑起来？其实只要显存够用，下载一个量化过的模型，配置半小时左右就能开始用了。" --max-request-seconds 120 --serve 18091 --silent
 Restart=on-failure
 RestartSec=5s

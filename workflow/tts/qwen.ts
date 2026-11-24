@@ -5,7 +5,8 @@ import { createAudioBlob, parseAudioSpeed } from './config'
 
 interface QwenVoice {
   defaultURL: string
-  // 1.7B 模型的风格指令；克隆女声在疑问、感叹句上起伏过大，用它压住语调
+  // 1.7B 模型的风格指令。x-vector 克隆只带音色，每句独立采样时短句容易偏低龄；
+  // 写明成熟音色和正常语速能拉低基频。避免 calm/gentle 之类的词，会明显拖慢短句
   instruct?: string
 }
 
@@ -13,7 +14,7 @@ const voices: Record<Gender, QwenVoice> = {
   男: { defaultURL: 'http://127.0.0.1:18090' },
   女: {
     defaultURL: 'http://127.0.0.1:18091',
-    instruct: 'Speak in a calm, even, conversational podcast-host tone. Keep the intonation gentle; questions rise only slightly at the end and exclamations stay understated, with no exaggerated emotion.',
+    instruct: 'A woman in her early thirties hosting a podcast, speaking at a brisk, natural conversational pace with a mature, steady voice.',
   },
 }
 
