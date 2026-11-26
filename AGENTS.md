@@ -86,7 +86,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 
 ## Workflow 架构要点
 
-- **触发**: systemd timer，`hn-daily-generate.timer` 每天 00:00 UTC 生成前一天（UTC）；`hn-daily-recover.timer` 每天 18:00 CST 补跑缺失的前一天；两者都执行 `--date yesterday --if-missing`；`flock` 保证同时只运行一个
+- **触发**: systemd timer，`hn-daily-generate.timer` 每天 06:00 CST（22:00 UTC）以 `--date today` 生成当天（UTC），赶在 08:00 CST 前被播客客户端抓取；`hn-daily-recover.timer` 每天 16:00 CST 以 `--date yesterday` 补跑缺失的同一期；两者都带 `--if-missing`，`flock` 保证同时只运行一个。生成定时器不设 `Persistent`，避免错过后在下一个 UTC 日补跑成错误日期。RSS 路由为 `force-dynamic`，每次请求现读，节目生成后下一次抓取即可拿到
 - **Checkpoint**: 每步结果存于 `data/runs/{env}/{date}/steps/`，失败重跑时复用，成功后删除整个目录
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **TTS 对话格式**: 每行以 `男:` 或 `女:` 开头，workflow 按此切分并选择对应声音

@@ -1,8 +1,9 @@
 [Unit]
-Description=Recover the previous UTC day's Hacker Podcast episode if missing (18:00 CST)
+Description=Recover the previous UTC day's Hacker Podcast episode if missing (16:00 CST)
 
 [Timer]
-OnCalendar=*-*-* 18:00:00 Asia/Shanghai
+# 约 17:00 CST 前完成，赶在 18:00 CST 前被播客客户端抓取
+OnCalendar=*-*-* 16:00:00 Asia/Shanghai
 Unit=hn-daily-workflow@yesterday.service
 
 [Install]

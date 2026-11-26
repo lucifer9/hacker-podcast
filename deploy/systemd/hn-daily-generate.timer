@@ -1,11 +1,12 @@
 [Unit]
-Description=Generate the previous UTC day's Hacker Podcast episode (00:00 UTC)
+Description=Generate the current UTC day's Hacker Podcast episode (06:00 CST)
 
 [Timer]
-# 00:00 UTC 时前一天的 HN 首页已完整，生成刚结束的那一天
-OnCalendar=*-*-* 00:00:00 UTC
-Persistent=true
-Unit=hn-daily-workflow@yesterday.service
+# 06:00 CST 即 22:00 UTC，提前两小时生成当天（UTC）的节目，约 07:00 CST 前完成，
+# 赶在 08:00 CST 前被播客客户端抓取；代价是错过当天最后两小时的排名变化。
+# 不设 Persistent：错过后补跑时 today 可能已是下一个 UTC 日，交给 recover 定时器按 yesterday 补
+OnCalendar=*-*-* 06:00:00 Asia/Shanghai
+Unit=hn-daily-workflow@today.service
 
 [Install]
 WantedBy=timers.target
