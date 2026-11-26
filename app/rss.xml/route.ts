@@ -11,14 +11,14 @@ import { getAudioSize } from '@/lib/storage'
 
 const md = markdownit()
 
-export const revalidate = 3600
+// 每次请求现读本地文件：节目生成后，下一次客户端抓取就能拿到新一期，不被 ISR 缓存延后
+export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const baseUrl = getBaseUrl()
   const staticHost = requireEnv('NEXT_STATIC_HOST')
   const trackingImage = process.env.NEXT_TRACKING_IMAGE
 
-  // 如果没有缓存，生成新的响应
   const feed = new Podcast({
     title: podcast.base.title,
     description: podcast.base.description,
