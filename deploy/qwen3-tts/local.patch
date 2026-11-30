@@ -1,10 +1,11 @@
 qwen3-tts 本地补丁，基于上游 ef339be（gabriele-mastrapasqua/qwen3-tts）
 - qwen_tts_server.c: 监听地址改为 127.0.0.1
 - qwen_tts.c/qwen_tts.h: 缓存 --emo-ref 的参考音频编码，避免每个请求单核重新编码
+- qwen_tts.c: ICL 模式先用参考音频末尾 72 帧预热流式 decoder 并丢弃其输出（上游 Python 同样把 ref+生成 codes 一起解码），修复句首第一个字偶发失真；QWEN_ICL_PRIME_FRAMES=0 恢复原行为
 应用: cd ~/qwen3-tts && git apply ~/hacker-podcast/deploy/qwen3-tts/local.patch && make blas
 
 diff --git a/qwen_tts.c b/qwen_tts.c
-index a09e1c8..1a409d5 100644
+index a09e1c8..2893440 100644
 --- a/qwen_tts.c
 +++ b/qwen_tts.c
 @@ -886,6 +886,7 @@ void qwen_tts_unload(qwen_tts_ctx_t *ctx) {
@@ -56,6 +57,67 @@ index a09e1c8..1a409d5 100644
                  if (!ctx->silent)
                      fprintf(stderr, "Emotion-by-example: %d ref frames from %s (identity unchanged)\n",
                              ref_n_frames, ctx->emo_ref_path);
+@@ -1485,6 +1495,24 @@ int qwen_tts_generate(qwen_tts_ctx_t *ctx, const char *text, float **out_samples
+         }
+     }
+ 
++    /* local patch: keep the tail of the ICL reference codes to prime the streaming decoder.
++     * The Talker continues from the reference frames, but the decoder never sees them, so the
++     * first generated syllable is decoded with only a few frames of left context and can come
++     * out distorted. Upstream Python decodes ref+generated codes together and cuts the ref part. */
++    enum { ICL_PRIME_MAX = 128 };
++    int icl_prime_codes[ICL_PRIME_MAX * 16];
++    int icl_prime_n = 0;
++    if (icl_mode && ref_n_frames > 0) {
++        int want = 72;  /* decoder attention window */
++        const char *e = getenv("QWEN_ICL_PRIME_FRAMES");
++        if (e && e[0]) want = atoi(e);
++        if (want > ICL_PRIME_MAX) want = ICL_PRIME_MAX;
++        icl_prime_n = want < ref_n_frames ? want : ref_n_frames;
++        if (icl_prime_n > 0)
++            memcpy(icl_prime_codes, ref_codes + (size_t)(ref_n_frames - icl_prime_n) * 16,
++                   (size_t)icl_prime_n * 16 * sizeof(int));
++    }
++
+     free(all_tokens);
+     free(tmp_embed);
+     free(ref_text_tokens);
+@@ -1710,10 +1738,33 @@ int qwen_tts_generate(qwen_tts_ctx_t *ctx, const char *text, float **out_samples
+         dt_state.audio_cb_userdata = ctx->audio_cb_userdata;
+     }
+     if (icl_mode) {
+-        int trim_frames = 2;
++        /* local patch: run the reference tail through the decoder first and drop its audio,
++         * so generated frames are decoded with real left context. Priming removes the cold-start
++         * onset transient, so the 2-frame trim only applies when priming is off or fails. */
++        int primed = 0, held_back = 0;
++        if (icl_prime_n > 0) {
++            float *prime_audio = NULL;
++            int prime_samples = 0;
++            if (qwen_speech_decoder_decode_streaming(ctx, icl_prime_codes, icl_prime_n,
++                                                     &prime_audio, &prime_samples) == 0) {
++                primed = 1;
++                held_back = icl_prime_n * 1920 - prime_samples;
++                if (held_back < 0) held_back = 0;
++                if (!ctx->silent)
++                    fprintf(stderr, "ICL: primed decoder with %d ref frames (%d samples held back)\n",
++                            icl_prime_n, held_back);
++            } else {
++                fprintf(stderr, "Warning: ICL decoder priming failed, using onset trim\n");
++                qwen_sd_stream_free(&ctx->sd_stream);
++                qwen_sd_stream_init(&ctx->sd_stream);
++            }
++            free(prime_audio);
++        }
++        int trim_frames = primed ? 0 : 2;
+         const char *e = getenv("QWEN_ICL_TRIM_FRAMES");
+         if (e) trim_frames = atoi(e);
+-        if (trim_frames > 0) dt_state.trim_head_left = trim_frames * 1920;
++        int trim = held_back + (trim_frames > 0 ? trim_frames * 1920 : 0);
++        if (trim > 0) dt_state.trim_head_left = trim;
+     }
+     if (!dt_no_overlap) {
+         pthread_create(&dt_thread, NULL, decoder_thread_fn, &dt_state);
 diff --git a/qwen_tts.h b/qwen_tts.h
 index 35a6a38..d9ed79f 100644
 --- a/qwen_tts.h
