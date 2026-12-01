@@ -1,11 +1,11 @@
 qwen3-tts 本地补丁，基于上游 ef339be（gabriele-mastrapasqua/qwen3-tts）
 - qwen_tts_server.c: 监听地址改为 127.0.0.1
 - qwen_tts.c/qwen_tts.h: 缓存 --emo-ref 的参考音频编码，避免每个请求单核重新编码
-- qwen_tts.c: ICL 模式先用参考音频末尾 72 帧预热流式 decoder 并丢弃其输出（上游 Python 同样把 ref+生成 codes 一起解码），修复句首第一个字偶发失真；QWEN_ICL_PRIME_FRAMES=0 恢复原行为
+- qwen_tts.c: ICL 模式先用参考音频末尾 72 帧预热流式 decoder 并丢弃其输出（上游 Python 同样把 ref+生成 codes 一起解码），修复句首第一个字偶发失真；QWEN_ICL_PRIME_FRAMES=0 恢复原行为。预热后首个生成帧开头仍带约 40ms 参考音频尾部的能量（句首爆音），因此再裁掉 1 帧（80ms），QWEN_ICL_TRIM_FRAMES 可覆盖
 应用: cd ~/qwen3-tts && git apply ~/hacker-podcast/deploy/qwen3-tts/local.patch && make blas
 
 diff --git a/qwen_tts.c b/qwen_tts.c
-index a09e1c8..2893440 100644
+index a09e1c8..3995a77 100644
 --- a/qwen_tts.c
 +++ b/qwen_tts.c
 @@ -886,6 +886,7 @@ void qwen_tts_unload(qwen_tts_ctx_t *ctx) {
@@ -82,14 +82,15 @@ index a09e1c8..2893440 100644
      free(all_tokens);
      free(tmp_embed);
      free(ref_text_tokens);
-@@ -1710,10 +1738,33 @@ int qwen_tts_generate(qwen_tts_ctx_t *ctx, const char *text, float **out_samples
+@@ -1710,10 +1738,34 @@ int qwen_tts_generate(qwen_tts_ctx_t *ctx, const char *text, float **out_samples
          dt_state.audio_cb_userdata = ctx->audio_cb_userdata;
      }
      if (icl_mode) {
 -        int trim_frames = 2;
 +        /* local patch: run the reference tail through the decoder first and drop its audio,
-+         * so generated frames are decoded with real left context. Priming removes the cold-start
-+         * onset transient, so the 2-frame trim only applies when priming is off or fails. */
++         * so generated frames are decoded with real left context. The first generated frame still
++         * carries ~40 ms of the reference tail's energy (an audible pop at sample 0), so drop one
++         * frame when primed; the 2-frame trim applies when priming is off or fails. */
 +        int primed = 0, held_back = 0;
 +        if (icl_prime_n > 0) {
 +            float *prime_audio = NULL;
@@ -109,7 +110,7 @@ index a09e1c8..2893440 100644
 +            }
 +            free(prime_audio);
 +        }
-+        int trim_frames = primed ? 0 : 2;
++        int trim_frames = primed ? 1 : 2;
          const char *e = getenv("QWEN_ICL_TRIM_FRAMES");
          if (e) trim_frames = atoi(e);
 -        if (trim_frames > 0) dt_state.trim_head_left = trim_frames * 1920;
