@@ -18,6 +18,53 @@ const voices: Record<Gender, QwenVoice> = {
   },
 }
 
+// talker 偶尔在句中句号处提前采样到 EOS，只念出前半段（2026-11-30 一期 71 字只出 6.56s）。
+// 三期 239 句正常输出每字不少于 0.18s，截断那句约 0.09s；低于阈值就抛错，由音频分段步骤重试，
+// 服务端每次请求换新的随机种子
+const minSecondsPerChar = 0.12
+// 太短的句子时长波动大，不做判断
+const minCheckedChars = 12
+
+// 汉字各算一个，英文单词按两个字的时长估算
+function countSpokenChars(text: string): number {
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0
+  const words = text.match(/[a-z]+/gi)?.length ?? 0
+  return han + words * 2
+}
+
+function wavDurationSeconds(wav: ArrayBuffer): number {
+  const view = new DataView(wav)
+  const tag = (offset: number) => String.fromCharCode(...new Uint8Array(wav, offset, 4))
+  if (wav.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE')
+    throw new Error('qwen TTS 返回的不是 WAV')
+
+  let byteRate = 0
+  for (let offset = 12; offset + 8 <= wav.byteLength;) {
+    const id = tag(offset)
+    const size = view.getUint32(offset + 4, true)
+    if (id === 'fmt ')
+      byteRate = view.getUint32(offset + 16, true)
+    if (id === 'data') {
+      if (!byteRate)
+        throw new Error('qwen TTS 返回的 WAV 缺少 fmt 块')
+      return Math.min(size, wav.byteLength - offset - 8) / byteRate
+    }
+    offset += 8 + size + (size % 2)
+  }
+  throw new Error('qwen TTS 返回的 WAV 缺少 data 块')
+}
+
+function assertNotTruncated(text: string, wav: ArrayBuffer, rate: number | undefined): void {
+  const chars = countSpokenChars(text)
+  if (chars < minCheckedChars)
+    return
+
+  const seconds = wavDurationSeconds(wav)
+  const minSeconds = chars * minSecondsPerChar / (rate ?? 1)
+  if (seconds < minSeconds)
+    throw new Error(`qwen TTS 音频疑似提前截断：${chars} 字只有 ${seconds.toFixed(2)}s（下限 ${minSeconds.toFixed(2)}s）`)
+}
+
 // 本机 qwen_tts --serve：每个进程启动时加载一种克隆声音，因此声音 ID 即该进程的服务地址
 export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<Blob> {
   const voice = voices[gender]
@@ -38,5 +85,6 @@ export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<B
     }),
   })
 
+  assertNotTruncated(text, body, rate)
   return createAudioBlob(body)
 }
