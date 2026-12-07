@@ -25,6 +25,17 @@ const minSecondsPerChar = 0.12
 // 太短的句子时长波动大，不做判断
 const minCheckedChars = 12
 
+// qwen_tts 只接受汉字文本，没有拼音标注入口。模型念错的多音字词换成同音且读音唯一的字，
+// 只改送去合成的文本，网站上的台本不变。替换前后字数相同，不影响截断检查
+const homophoneFixes: [word: string, spoken: string][] = [
+  ['命令行', '命令航'], // 行 háng，被念成 xíng
+  ['轻量', '轻亮'], // 量 liàng，被念成 liáng
+]
+
+function applyHomophoneFixes(text: string): string {
+  return homophoneFixes.reduce((result, [word, spoken]) => result.replaceAll(word, spoken), text)
+}
+
 // 汉字各算一个，英文单词按两个字的时长估算
 function countSpokenChars(text: string): number {
   const han = text.match(/\p{Script=Han}/gu)?.length ?? 0
@@ -67,6 +78,7 @@ function assertNotTruncated(text: string, wav: ArrayBuffer, rate: number | undef
 
 // 本机 qwen_tts --serve：每个进程启动时加载一种克隆声音，因此声音 ID 即该进程的服务地址
 export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<Blob> {
+  const spokenText = applyHomophoneFixes(text)
   const voice = voices[gender]
   const baseURL = (gender === '男' ? env.MAN_VOICE_ID : env.WOMAN_VOICE_ID) || voice.defaultURL
   const rate = parseAudioSpeed(env.AUDIO_SPEED)
@@ -77,7 +89,7 @@ export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<B
     timeout: 4 * 60_000,
     responseType: 'arrayBuffer',
     body: JSON.stringify({
-      text,
+      text: spokenText,
       language: 'Chinese',
       temperature: 0.5,
       ...(voice.instruct ? { instruct: voice.instruct } : {}),
