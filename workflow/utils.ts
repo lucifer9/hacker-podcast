@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -220,10 +220,15 @@ export async function getHackerNewsStory(story: Story, maxTokens: number, keys: 
   return blocks.filter(Boolean).join('\n\n---\n\n')
 }
 
-// 使用本机 ffmpeg 合并分段音频，统一重新编码以兼容不同 TTS 提供商的输出参数
-export async function concatAudioFiles(inputs: string[], output: string, workDir: string): Promise<void> {
-  const listFile = path.join(workDir, 'concat.txt')
-  await writeFile(listFile, inputs.map(file => `file '${file.replaceAll('\'', '\'\\\'\'')}'`).join('\n'))
+// 使用本机 ffmpeg 合并分段音频，统一重新编码以兼容不同 TTS 提供商的输出参数。
+// 各分段首尾自带的静音只有 0.1s 左右，直接相接时段间停顿比段内逗号还短，所以在段与段之间补 gapSeconds 静音
+export async function concatAudioFiles(inputs: string[], output: string, gapSeconds: number): Promise<void> {
+  const lastIndex = inputs.length - 1
+  const padded = inputs.map((_, index) => index === lastIndex
+    ? `[${index}:a]anull[a${index}]`
+    : `[${index}:a]apad=pad_dur=${gapSeconds}[a${index}]`)
+  const labels = inputs.map((_, index) => `[a${index}]`).join('')
+  const filter = `${padded.join(';')};${labels}concat=n=${inputs.length}:v=0:a=1[out]`
 
   await mkdir(path.dirname(output), { recursive: true })
   const tmp = `${output}.${process.pid}.tmp`
@@ -233,12 +238,11 @@ export async function concatAudioFiles(inputs: string[], output: string, workDir
     '-hide_banner',
     '-loglevel',
     'error',
-    '-f',
-    'concat',
-    '-safe',
-    '0',
-    '-i',
-    listFile,
+    ...inputs.flatMap(file => ['-i', file]),
+    '-filter_complex',
+    filter,
+    '-map',
+    '[out]',
     '-c:a',
     'libmp3lame',
     '-q:a',

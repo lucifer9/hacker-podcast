@@ -8,10 +8,12 @@ import { stepNames } from './names'
 import { synthesize } from './tts'
 import { concatAudioFiles } from './utils'
 
-interface Conversation {
-  gender: Gender
-  text: string
-}
+// 单人播报，所有段落都用男声
+const hostGender: Gender = '男'
+
+// 段间补的静音。qwen 男声段内逗号停顿约 0.3s、句号约 0.6～0.8s，分段首尾自带约 0.16s，
+// 补 0.6s 后段间约 0.76s，略长于句号，听起来像讲完一段话
+const paragraphGapSeconds = 0.6
 
 const segmentStepConfig: StepConfig = {
   retries: 5,
@@ -25,38 +27,32 @@ const mergeStepConfig: StepConfig = {
   timeoutMs: 3 * 60_000,
 }
 
-function parseConversations(podcastContent: string): Conversation[] {
-  const conversations: Conversation[] = []
+// 旧的双人台本格式，单人台本里出现说明模型没按要求输出
+const speakerLabel = /^(?:男|女|阿迪|莓莓)[:：]/
 
-  for (const [index, line] of podcastContent.split('\n').entries()) {
-    if (!line.trim())
-      continue
+// 台本每个非空行是一段，各自合成一个音频分段
+export function parseParagraphs(podcastContent: string): string[] {
+  const paragraphs = podcastContent.split('\n').map(line => line.trim()).filter(Boolean)
+  if (!paragraphs.length)
+    throw new Error('播客台本至少需要一段')
 
-    const match = line.trim().match(/^([男女])[:：](.*)$/)
-    const text = match?.[2]?.trim()
-    if (!match || !text)
-      throw new Error(`播客对话第 ${index + 1} 行格式错误`)
+  const labeled = paragraphs.findIndex(paragraph => speakerLabel.test(paragraph))
+  if (labeled !== -1)
+    throw new Error(`播客台本第 ${labeled + 1} 段带有说话人标记，会被念出来`)
 
-    const gender: Gender = match[1] === '男' ? '男' : '女'
-    conversations.push({ gender, text })
-  }
-
-  if (!conversations.length)
-    throw new Error('播客对话至少需要一行')
-
-  return conversations
+  return paragraphs
 }
 
 // 返回合并后音频的字节数
 export async function processAudio(podcastContent: string, audioKey: string, step: Step, ctx: WorkflowContext): Promise<number> {
-  const conversations = parseConversations(podcastContent)
+  const paragraphs = parseParagraphs(podcastContent)
   const segmentsDir = path.join(ctx.runDir, 'segments')
 
   const segments: string[] = []
-  for (const [index, conversation] of conversations.entries()) {
+  for (const [index, paragraph] of paragraphs.entries()) {
     const segment = await step.do(stepNames.audioSegment(index), segmentStepConfig, async () => {
-      console.info('create conversation audio', conversation.text)
-      const audio = await synthesize(conversation.text, conversation.gender, ctx.env)
+      console.info('create paragraph audio', paragraph)
+      const audio = await synthesize(paragraph, hostGender, ctx.env)
 
       if (!audio.size)
         throw new Error('podcast audio size is 0')
@@ -70,7 +66,7 @@ export async function processAudio(podcastContent: string, audioKey: string, ste
 
   return await step.do(stepNames.mergeAudioSegments, mergeStepConfig, async () => {
     const output = audioPath(audioKey)
-    await concatAudioFiles(segments, output, segmentsDir)
+    await concatAudioFiles(segments, output, paragraphGapSeconds)
 
     const { size } = await stat(output)
     if (!size)

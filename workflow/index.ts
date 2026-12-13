@@ -7,7 +7,7 @@ import { generateText } from 'ai'
 import { keepEpisodes, podcastTitle } from '@/config'
 import { articlePath, deleteEpisode, listArticleDates, readJsonFile, writeFileAtomic } from '@/lib/storage'
 import { articleSchema } from '@/schemas/article'
-import { processAudio } from './audio'
+import { parseParagraphs, processAudio } from './audio'
 import { buildContext } from './context'
 import { stepNames } from './names'
 import { introPrompt, summarizeBlogPrompt, summarizePodcastPrompt, summarizeStoryPrompt } from './prompt'
@@ -119,6 +119,8 @@ async function generateContents(allStories: string[], stories: Story[], step: St
 
     console.info(`create hacker podcast content success`, { text, usage, finishReason })
 
+    // 格式不对就在这一步抛错重新生成，避免带着坏台本进入音频合成
+    parseParagraphs(text)
     return text
   })
 

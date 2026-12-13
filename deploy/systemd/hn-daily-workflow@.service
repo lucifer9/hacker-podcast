@@ -1,9 +1,9 @@
 [Unit]
 Description=Hacker Podcast workflow (--date %i)
 After=network-online.target
-# TTS_PROVIDER=qwen 时使用的本机 TTS 服务；workflow 结束后它们随之停止
-Wants=hn-daily-tts-man.service hn-daily-tts-woman.service
-After=hn-daily-tts-man.service hn-daily-tts-woman.service
+# TTS_PROVIDER=qwen 时使用的本机 TTS 服务（单人播报只用男声）；workflow 结束后随之停止
+Wants=hn-daily-tts-man.service
+After=hn-daily-tts-man.service
 
 [Service]
 Type=oneshot
