@@ -28,6 +28,12 @@ const storyContentRetryConfig: StepConfig = {
   timeoutMs: 8 * 60_000,
 }
 
+// 一篇文章的正文加完整评论可达 20 万 token，单次调用要几分钟
+const storySummaryRetryConfig: StepConfig = {
+  ...retryConfig,
+  timeoutMs: 10 * 60_000,
+}
+
 // 台本输出加推理可达 3 万 token，慢的时候不到 30 token/s，10 分钟不够
 const thinkingModelRetryConfig: StepConfig = {
   ...retryConfig,
@@ -84,7 +90,7 @@ async function processStories(stories: Story[], step: Step, ctx: WorkflowContext
     let storyResponse: string
     try {
       storyResponse = await step.do(stepNames.storyContent(story), storyContentRetryConfig, async () => {
-        return await getHackerNewsStory(story, ctx.maxTokens, ctx.env)
+        return await getHackerNewsStory(story, ctx.env)
       })
     }
     catch (error) {
@@ -94,7 +100,7 @@ async function processStories(stories: Story[], step: Step, ctx: WorkflowContext
 
     console.info(`get story ${story.id} content success`)
 
-    const summary = await step.do(stepNames.storySummary(story), retryConfig, async () => {
+    const summary = await step.do(stepNames.storySummary(story), storySummaryRetryConfig, async () => {
       const { text, usage, finishReason } = await generateText({
         model: ctx.openai(ctx.env.OPENAI_MODEL),
         system: summarizeStoryPrompt,

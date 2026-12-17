@@ -192,11 +192,88 @@ export async function getHackerNewsTopStories(today: string, keys: ContentKeys):
   return parseHackerNewsStories(html)
 }
 
+// 摘要输入的截断预算（字符数）。英文约 4.7 字符一个 token，正文加评论约 21 万 token，
+// 能完整放下绝大多数讨论（近期最大的 1287 条评论约 43 万字符），又低于 gpt-6.x 27.2 万 token 的长上下文计价档
+const articleMaxChars = 200_000
+const commentsMaxChars = 800_000
+
+// HN 评论页的一条评论；depth 为回复层级，0 是顶层，数组保持页面顺序（每层按 HN 排名）
+interface HackerNewsComment {
+  depth: number
+  // 已删除或被标记的评论没有作者和正文，保留它以免下面的回复失去上下文
+  author: string
+  paragraphs: string[]
+}
+
+function isHackerNewsItemPage(html: string): boolean {
+  return cheerio.load(html)('.fatitem').length > 0
+}
+
+function parseHackerNewsComments(html: string): HackerNewsComment[] {
+  const $ = cheerio.load(html)
+  return $('tr.athing.comtr').toArray().map((row) => {
+    const id = $(row).attr('id')
+    const depth = Number($(row).find('td.ind').attr('indent'))
+    if (!Number.isInteger(depth) || depth < 0) {
+      throw new Error(`评论 ${id} 缺少有效的 indent 层级`)
+    }
+
+    // commtext 的第一段是裸文本，之后每段以未闭合的 <p> 开头
+    const body = $(row).find('.commtext').first()
+    body.find('p').before('\n')
+    return {
+      depth,
+      author: $(row).find('.comhead a[href*="user?id="]').first().text(),
+      paragraphs: body.text().split('\n').map(line => line.trim()).filter(Boolean),
+    }
+  })
+}
+
+// 渲染成嵌套列表：缩进表示回复关系，后续段落与首段对齐
+function renderComment({ depth, author, paragraphs }: HackerNewsComment): string {
+  const indent = '  '.repeat(depth)
+  const [first = '[deleted]', ...rest] = paragraphs
+  const lines = [`${indent}- ${author || '[deleted]'}: ${first}`, ...rest.map(line => `${indent}  ${line}`)]
+  return lines.join('\n')
+}
+
+// 超出预算时按层级取舍：先放全部顶层评论，再放第一层回复，依此类推，同层按页面排名顺序，放不下就停。
+// 这样每条被保留的回复，其上级评论一定也在；被舍弃的是排名靠后的顶层评论和深层回复
+function renderCommentsWithinBudget(comments: HackerNewsComment[], maxChars: number): string {
+  const rendered = comments.map(renderComment)
+  const byDepth = comments.map((_, index) => index).sort((a, b) => comments[a].depth - comments[b].depth || a - b)
+
+  const kept = new Set<number>()
+  let used = 0
+  for (const index of byDepth) {
+    const size = rendered[index].length + 1
+    if (used + size > maxChars) {
+      console.warn(`评论超出预算，保留 ${kept.size}/${comments.length} 条`)
+      break
+    }
+    used += size
+    kept.add(index)
+  }
+
+  return rendered.filter((_, index) => kept.has(index)).join('\n')
+}
+
+// 评论抓原始 HTML 在本地解析：markdown 转换会丢掉 HN 用 s.gif 宽度表示的回复层级，
+// 每条评论还带投票、用户、时间链接，字符数是正文的 1.5～2 倍
+async function getHackerNewsComments(story: Story, keys: ContentKeys): Promise<string> {
+  const html = await getContent({ url: `${hackerNewsOrigin}item?id=${story.id}`, format: 'html' }, keys, isHackerNewsItemPage)
+  const comments = parseHackerNewsComments(html)
+  if (!comments.length) {
+    throw new Error('暂无评论')
+  }
+  return renderCommentsWithinBudget(comments, commentsMaxChars)
+}
+
 // 正文与评论分别抓取，任意一个成功即可；都失败时抛错，由调用方决定是否跳过这篇
-export async function getHackerNewsStory(story: Story, maxTokens: number, keys: ContentKeys): Promise<string> {
+export async function getHackerNewsStory(story: Story, keys: ContentKeys): Promise<string> {
   const [article, comments] = await Promise.allSettled([
     getContent({ url: story.url!, format: 'markdown' }, keys),
-    getContent({ url: `${hackerNewsOrigin}item?id=${story.id}`, format: 'markdown', selector: { include: '.comment-tree', exclude: '.navs' } }, keys),
+    getHackerNewsComments(story, keys),
   ])
 
   if (article.status === 'rejected' && comments.status === 'rejected') {
@@ -213,8 +290,8 @@ export async function getHackerNewsStory(story: Story, maxTokens: number, keys: 
   const commentsText = comments.status === 'fulfilled' ? comments.value : ''
   const blocks = [
     story.title ? xmlBlock('title', story.title) : '',
-    articleText ? xmlBlock('article', articleText.substring(0, maxTokens * 5)) : '',
-    commentsText ? xmlBlock('comments', commentsText.substring(0, maxTokens * 5)) : '',
+    articleText ? xmlBlock('article', articleText.substring(0, articleMaxChars)) : '',
+    commentsText ? xmlBlock('comments', commentsText) : '',
   ]
 
   return blocks.filter(Boolean).join('\n\n---\n\n')

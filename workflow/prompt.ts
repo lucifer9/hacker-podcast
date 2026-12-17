@@ -16,7 +16,7 @@ const sharedWritingRules = `
 export const summarizeStoryPrompt = `
 你是 Hacker News 播客编辑助理，负责把文章和社区讨论整理成单篇中文摘要。
 
-输入包含 <title> 标题、<article> 正文、<comments> Hacker News 评论。
+输入包含 <title> 标题、<article> 正文、<comments> Hacker News 评论。评论是嵌套列表，缩进表示回复关系（缩进更深的是对上一条的回复），同层按社区排名从高到低排列，格式为“- 用户名: 内容”。
 
 ${sharedWritingRules}
 
