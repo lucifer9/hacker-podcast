@@ -1,3 +1,4 @@
+import type { FinishReason } from 'ai'
 import type { Env, GeneratedContents, WorkflowContext } from './context'
 import type { Step, StepConfig } from './runner'
 import type { Article } from '@/schemas/article'
@@ -27,9 +28,18 @@ const storyContentRetryConfig: StepConfig = {
   timeoutMs: 8 * 60_000,
 }
 
+// 台本输出加推理可达 3 万 token，慢的时候不到 30 token/s，10 分钟不够
 const thinkingModelRetryConfig: StepConfig = {
   ...retryConfig,
-  timeoutMs: 10 * 60_000,
+  timeoutMs: 20 * 60_000,
+}
+
+// 输出达到 maxOutputTokens（思考模型的推理也算在内）时 finishReason 为 length，
+// 文本停在半句，必须在这一步失败重试，不能带着残缺内容进入后续步骤
+function assertFinished(name: string, finishReason: FinishReason): void {
+  if (finishReason !== 'stop') {
+    throw new Error(`${name} 输出未正常结束（finishReason: ${finishReason}），内容可能被截断`)
+  }
 }
 
 // 前两次用思考模型（及其 reasoning effort），之后回退主模型
@@ -92,6 +102,7 @@ async function processStories(stories: Story[], step: Step, ctx: WorkflowContext
       })
 
       console.info(`get story ${story.id} summary success`, { text, usage, finishReason })
+      assertFinished(`story ${story.id} summary`, finishReason)
       return `<story>${text}</story>`
     })
 
@@ -118,6 +129,7 @@ async function generateContents(allStories: string[], stories: Story[], step: St
     })
 
     console.info(`create hacker podcast content success`, { text, usage, finishReason })
+    assertFinished('podcast script', finishReason)
 
     // 格式不对就在这一步抛错重新生成，避免带着坏台本进入音频合成
     parseParagraphs(text)
@@ -138,6 +150,7 @@ async function generateContents(allStories: string[], stories: Story[], step: St
     })
 
     console.info(`create hacker daily blog content success`, { text, usage, finishReason })
+    assertFinished('blog article', finishReason)
 
     return text
   })
@@ -155,6 +168,7 @@ async function generateContents(allStories: string[], stories: Story[], step: St
     })
 
     console.info(`create intro content success`, { text, usage, finishReason })
+    assertFinished('podcast intro', finishReason)
 
     return text
   })

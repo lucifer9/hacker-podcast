@@ -88,6 +88,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 
 - **触发**: systemd timer，`hn-daily-generate.timer` 每天 06:00 CST（22:00 UTC）以 `--date today` 生成当天（UTC），赶在 08:00 CST 前被播客客户端抓取；`hn-daily-recover.timer` 每天 16:00 CST 以 `--date yesterday` 补跑缺失的同一期；两者都带 `--if-missing`，`flock` 保证同时只运行一个。生成定时器不设 `Persistent`，避免错过后在下一个 UTC 日补跑成错误日期。RSS 路由为 `force-dynamic`，每次请求现读，节目生成后下一次抓取即可拿到
 - **Checkpoint**: 每步结果存于 `data/runs/{env}/{date}/steps/`，失败重跑时复用，成功后删除整个目录
+- **截断检查**: 所有 `generateText` 步骤 `finishReason` 不是 `stop` 就抛错重试（思考模型推理会占掉 `OPENAI_MAX_TOKENS` 的大半，台本曾被截在半句）
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **播报格式**: 单人男声播报（主播阿迪）。台本每个非空行是一段，workflow 逐段用男声（`MAN_VOICE_ID`）合成；行首出现 `男:`、`女:` 等说话人标记视为格式错误，在生成步骤重试。旧节目的双人台本仍按原样展示
 - **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`qwen`、`volcengine` 等
