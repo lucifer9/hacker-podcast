@@ -6,8 +6,10 @@ import process from 'node:process'
 // {DATA_DIR}/articles/{runEnv}/{date}.json  节目内容
 // {DATA_DIR}/audio/{audioKey}               节目音频，由 nginx 以 /hn-daily/static/ 直接提供
 // {DATA_DIR}/runs/{runEnv}/{date}/           workflow checkpoint 与临时分段音频
+// {DATA_DIR}/run-archives/{runEnv}/{date}/   成功运行后移出的 runs 目录，供排查内容
 const dataDir = path.resolve(process.env.DATA_DIR || 'data')
 const audioDir = path.join(dataDir, 'audio')
+const runRoots = ['runs', 'run-archives'] as const
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
@@ -33,6 +35,43 @@ export function articlePath(runEnv: string, date: string): string {
 export function runDir(runEnv: string, date: string): string {
   assertDate(date)
   return path.join(dataDir, 'runs', runEnv, date)
+}
+
+// 移出 runs/ 后，再跑同一天不会复用这些 checkpoint；同一天已有归档时用新的覆盖
+export async function archiveRunDir(runEnv: string, date: string): Promise<string> {
+  const archive = path.join(dataDir, 'run-archives', runEnv, date)
+  await rm(archive, { recursive: true, force: true })
+  await mkdir(path.dirname(archive), { recursive: true })
+  await rename(runDir(runEnv, date), archive)
+  return archive
+}
+
+async function listDateDirs(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter(isValidDate)
+  }
+  catch (error) {
+    if (isNotFound(error)) {
+      return []
+    }
+    throw error
+  }
+}
+
+// 删除 runs/ 与 run-archives/ 下日期早于 oldestKept 的目录（含失败后没再重跑的 runs），返回被删的路径
+export async function pruneRunDirs(runEnv: string, oldestKept: string): Promise<string[]> {
+  assertDate(oldestKept)
+  const pruned: string[] = []
+  for (const root of runRoots) {
+    const envDir = path.join(dataDir, root, runEnv)
+    const staleDates = (await listDateDirs(envDir)).filter(date => date < oldestKept)
+    for (const date of staleDates) {
+      const dir = path.join(envDir, date)
+      await rm(dir, { recursive: true, force: true })
+      pruned.push(dir)
+    }
+  }
+  return pruned
 }
 
 export function audioPath(audioKey: string): string {

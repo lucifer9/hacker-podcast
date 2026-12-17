@@ -5,8 +5,8 @@ import type { Article } from '@/schemas/article'
 import { rm } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { generateText } from 'ai'
-import { keepEpisodes, podcastTitle } from '@/config'
-import { articlePath, deleteEpisode, listArticleDates, readJsonFile, writeFileAtomic } from '@/lib/storage'
+import { keepEpisodes, keepRunDays, podcastTitle } from '@/config'
+import { archiveRunDir, articlePath, deleteEpisode, listArticleDates, pruneRunDirs, readJsonFile, writeFileAtomic } from '@/lib/storage'
 import { articleSchema } from '@/schemas/article'
 import { parseParagraphs, processAudio } from './audio'
 import { buildContext } from './context'
@@ -208,6 +208,26 @@ async function pruneOldEpisodes(runEnv: string): Promise<void> {
   }
 }
 
+const ONE_DAY = 24 * 60 * 60 * 1000
+
+// production 保留最近 keepRunDays 天的中间产物（checkpoint、各段台本与分段音频）供排查；dev 直接删除
+async function finishRunDir(ctx: WorkflowContext): Promise<void> {
+  if (ctx.isDev) {
+    await rm(ctx.runDir, { recursive: true, force: true })
+    return
+  }
+
+  const archive = await archiveRunDir(ctx.runEnv, ctx.today)
+  console.info('archived run dir', archive)
+
+  // 补跑很早的日期时也保住本次的归档
+  const cutoff = new Date(Date.now() - (keepRunDays - 1) * ONE_DAY).toISOString().split('T')[0]
+  const oldestKept = ctx.today < cutoff ? ctx.today : cutoff
+  for (const dir of await pruneRunDirs(ctx.runEnv, oldestKept)) {
+    console.info('pruned old run dir', dir)
+  }
+}
+
 export async function runHackerNewsWorkflow(env: Env, today: string): Promise<void> {
   const ctx = buildContext(env, today)
   console.info('run HackerNewsWorkflow', { today: ctx.today, runEnv: ctx.runEnv, runDir: ctx.runDir })
@@ -223,6 +243,6 @@ export async function runHackerNewsWorkflow(env: Env, today: string): Promise<vo
   const audioSize = await processAudio(contents.podcastContent, audioKey, step, ctx)
 
   await saveContent(audioKey, processed.stories, contents, audioSize, step, ctx)
-  await rm(ctx.runDir, { recursive: true, force: true })
+  await finishRunDir(ctx)
   await pruneOldEpisodes(ctx.runEnv)
 }

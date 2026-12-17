@@ -7,6 +7,8 @@ const defaultBaseUrl = import.meta.env?.NEXT_PUBLIC_BASE_URL ?? 'https://hacker-
 
 // 保留并展示的节目期数，超出的旧节目在 workflow 成功后删除
 export const keepEpisodes = 30
+// production workflow 中间产物（runs/ 与 run-archives/）保留的天数，含当天
+export const keepRunDays = 7
 // RSS 输出的节目期数
 export const rssEpisodeCount = 10
 
