@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test 'workflow/**/*.test.ts'",
     "workflow": "tsx --env-file-if-exists=.env workflow/cli.ts",
     "prepare": "simple-git-hooks",
     "doctor": "npx react-doctor@latest"

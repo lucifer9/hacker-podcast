@@ -36,7 +36,8 @@ npx eslint path/to/file.ts --fix
 
 ### 测试说明
 
-- **没有测试框架**，验证代码变更使用 `pnpm lint` / `pnpm typecheck` / `pnpm build`
+- 没有引入测试框架，验证代码变更使用 `pnpm lint` / `pnpm typecheck` / `pnpm build`
+- 少量纯函数单测用 Node 自带的 `node:test`（`pnpm test`，经 tsx 运行 `workflow/**/*.test.ts`）；`lint:fix` 会把 `node:test` 改成 `vitest`，测试文件里需保留 `test/no-import-node-test` 的 disable 注释
 - workflow 端到端验证：`NODE_ENV=development pnpm workflow --date today`（只处理 1 篇文章，写入 development 环境数据）
 
 ## 项目结构
@@ -91,6 +92,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 - **截断检查**: 所有 `generateText` 步骤 `finishReason` 不是 `stop` 就抛错重试（思考模型推理会占掉 `OPENAI_MAX_TOKENS` 的大半，台本曾被截在半句）
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）
 - **播报格式**: 单人男声播报（主播阿迪）。台本每个非空行是一段，workflow 逐段用男声（`MAN_VOICE_ID`）合成；行首出现 `男:`、`女:` 等说话人标记视为格式错误，在生成步骤重试。旧节目的双人台本仍按原样展示
+- **合成前改写（`workflow/tts/spoken.ts`）**: 送 TTS 的文本与网站台本分开，所有提供商共用。多音字按 `tts/pronunciation.ts` 的词表换成读音唯一的同音字（规则取自 @aiti-ai/tts-polyphone 并筛选），只在 `Intl.Segmenter` 分词边界上匹配，避免“很多行为”这类跨词误改；“一行”只在全集出现“僧一行/一行禅师/张遂”等上下文时读 xíng。4 个字母以上、能拼读的全大写英文词改成首字母大写（`NVIDIA`→`Nvidia`），其余缩写保持逐字母念；去掉书名号。替换前后字数相同，实际改写会打到日志 `spoken rewrites`
 - **TTS 提供商**: 默认 Edge TTS，支持 `ark`、`mimo`、`minimax`、`murf`、`qwen`、`volcengine` 等
 - **qwen（本机 Qwen3-TTS）**: 引擎在 `~/qwen3-tts`（`make blas` 编译，1.7B CustomVoice + `--int8`）；男女声为 Edge Yunyang/Xiaoxiao 的 x-vector 克隆（`voices/*.bin`）。一个 `--serve` 进程只能加载一种克隆声音，所以男女各一个 systemd 服务（`hn-daily-tts-man` 端口 18090、`hn-daily-tts-woman` 端口 18091）；改为单人播报后 workflow 单元只 `Wants=` 拉起男声服务，女声服务保留但不再启动，男声服务、结束后 `StopWhenUnneeded` 停止；`MAN_VOICE_ID`/`WOMAN_VOICE_ID` 填服务地址（默认即上述端口）。单元启用 `QWEN_SD_INT8=1`（Neoverse-N1 实测 RTF 2.0 → 1.86），一期约 28～32 分钟。女声服务另加 `--emo-ref voices/xiaoxiao_ref.wav`（Edge Xiaoxiao 原声，文本在同名 `.txt`，须与单元里的 `--emo-ref-text` 一致）作 ICL 前缀，稳住短句的音高与语速，并设 `QWEN_BLAS_OWN=0`（服务默认把 OpenBLAS 限为 1 线程，ICL 前缀的 talker prefill 会卡在单核）。`~/qwen3-tts` 有三处本地补丁，存于 `deploy/qwen3-tts/local.patch`（基于上游 `ef339be`），更新上游后用 `git apply` 重新打补丁并 `make blas`：`qwen_tts_server.c` 监听地址改为 `127.0.0.1`（上游固定 `0.0.0.0`）；`qwen_tts.c`/`qwen_tts.h` 把 `--emo-ref` 的参考音频编码缓存到 ctx 的 `emo_ref_codes`（上游每个请求都在单核上重新编码，一句约 90s）；`qwen_tts.c` 在 ICL 模式下先用参考音频末尾 72 帧预热流式 decoder 并丢弃输出（上游 Python 同样把 ref 与生成的 codes 一起解码），否则首字只有几帧底噪作上下文，句首第一个字偶尔失真，`QWEN_ICL_PRIME_FRAMES=0` 可恢复原行为；预热后首个生成帧开头仍残留约 40ms 参考音频尾部的能量（女声句首爆音），故再裁掉 1 帧（80ms），`QWEN_ICL_TRIM_FRAMES` 可覆盖。talker 偶尔在句中句号处提前采样到 EOS、只念出前半句，`workflow/tts/qwen.ts` 按每字至少 0.12s 检查时长，过短就抛错，由分段步骤换种子重试
 - **文章抓取**: 按 Firecrawl（有 key 时）→ Jina → Scrapling `get` → Scrapling `fetch`（隐身浏览器）依次兜底；正文与评论任一成功即可，均失败则跳过该文章（至少保留 1 篇）。正文取 markdown，截断到 20 万字符；评论页取原始 HTML，用 cheerio 解析出层级、作者和正文，渲染成缩进的嵌套列表（markdown 转换会丢掉 HN 的回复层级，链接还让字符数翻倍），超过 80 万字符时按层级取舍：先保留全部顶层评论，再按排名逐层加入回复

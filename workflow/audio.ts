@@ -6,6 +6,7 @@ import path from 'node:path'
 import { audioPath, writeFileAtomic } from '@/lib/storage'
 import { stepNames } from './names'
 import { synthesize } from './tts'
+import { toSpokenParagraphs } from './tts/spoken'
 import { concatAudioFiles } from './utils'
 
 // 单人播报，所有段落都用男声
@@ -45,14 +46,16 @@ export function parseParagraphs(podcastContent: string): string[] {
 
 // 返回合并后音频的字节数
 export async function processAudio(podcastContent: string, audioKey: string, step: Step, ctx: WorkflowContext): Promise<number> {
-  const paragraphs = parseParagraphs(podcastContent)
+  const paragraphs = toSpokenParagraphs(parseParagraphs(podcastContent))
   const segmentsDir = path.join(ctx.runDir, 'segments')
 
   const segments: string[] = []
   for (const [index, paragraph] of paragraphs.entries()) {
     const segment = await step.do(stepNames.audioSegment(index), segmentStepConfig, async () => {
-      console.info('create paragraph audio', paragraph)
-      const audio = await synthesize(paragraph, hostGender, ctx.env)
+      console.info('create paragraph audio', paragraph.text)
+      if (paragraph.changes.length)
+        console.info('spoken rewrites', paragraph.changes.map(({ from, to }) => `${from}→${to}`).join(' '))
+      const audio = await synthesize(paragraph.text, hostGender, ctx.env)
 
       if (!audio.size)
         throw new Error('podcast audio size is 0')
