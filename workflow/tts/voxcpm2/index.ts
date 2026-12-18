@@ -9,7 +9,7 @@ import { StopRetryingError } from '../../race'
 
 // VoxCPM2（openbmb/VoxCPM2，原版 BF16）在 Colab GPU 上整期批量合成：每次尝试新开一个会话，
 // 装环境、下载模型、用 nano-vllm-voxcpm 并发合成全部段落，把 FLAC 分段取回本机后释放会话。
-// L4 上一期约 4 分钟：装环境 42s、下载模型 16s、加载 50s、合成十几分钟的音频约 30s
+// L4 上一期约 4～5 分钟：装环境约 1 分钟、下载模型 16s、加载 50s、合成十几分钟的音频约 1 分钟（25 步）
 const execFileAsync = promisify(execFile)
 const assetsDir = import.meta.dirname
 const remoteDir = '/content'
@@ -24,6 +24,8 @@ export interface VoxcpmOptions {
   sessionName: string
   gpus: string[]
   refAudio: string
+  // 参考音的文本，用作续写前缀
+  refText: string
   // 存放取回的分段，每次尝试前清空
   outDir: string
 }
@@ -56,6 +58,7 @@ async function synthesizeInSession(texts: string[], options: VoxcpmOptions, sign
 
   const jobs = {
     ref_audio: `${remoteDir}/ref.wav`,
+    ref_text: options.refText,
     jobs: texts.map((text, index) => ({ id: segmentId(index), text, seed: 1 })),
   }
   const jobsFile = path.join(outDir, 'jobs.json')
@@ -119,4 +122,13 @@ export async function synthesizeEpisodeOnColab(
     process.off('SIGINT', onInt)
     stopSession(sessionName)
   }
+}
+
+// 参考音文本放在同名 .txt 里
+export async function readRefText(refAudio: string): Promise<string> {
+  const file = refAudio.replace(/\.[^./]+$/, '.txt')
+  const text = (await readFile(file, 'utf8')).trim()
+  if (!text)
+    throw new Error(`参考音文本为空：${file}`)
+  return text
 }

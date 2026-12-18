@@ -9,7 +9,7 @@ import { stepNames } from './names'
 import { raceWithFallback } from './race'
 import { normalizeProvider, synthesize } from './tts'
 import { toSpokenParagraphs } from './tts/spoken'
-import { synthesizeEpisodeOnColab } from './tts/voxcpm2'
+import { readRefText, synthesizeEpisodeOnColab } from './tts/voxcpm2'
 import { concatAudioFiles } from './utils'
 
 // 单人播报，所有段落都用男声
@@ -106,10 +106,12 @@ async function synthesizeWithVoxcpm2(paragraphs: string[], step: Step, ctx: Work
   // VoxCPM2 能按上下文读对多音字，换同音字反而读错，所以只改写缩写和书名号
   const spoken = toSpokenParagraphs(paragraphs, { homophones: false })
   spoken.forEach(logRewrites)
+  const refAudio = path.resolve(env.VOXCPM2_REF_AUDIO || defaultRefAudio)
   const options = {
     sessionName: `hn-${ctx.runEnv}-${ctx.today}`,
     gpus: (env.COLAB_GPUS || defaultColabGpus).split(',').map(gpu => gpu.trim()).filter(Boolean),
-    refAudio: path.resolve(env.VOXCPM2_REF_AUDIO || defaultRefAudio),
+    refAudio,
+    refText: await readRefText(refAudio),
     outDir: path.join(ctx.runDir, 'segments', 'voxcpm2'),
   }
 
