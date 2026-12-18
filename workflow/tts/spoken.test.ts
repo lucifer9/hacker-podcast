@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { toSpokenParagraphs } from './spoken'
 
 function spoken(...paragraphs: string[]): string[] {
-  return toSpokenParagraphs(paragraphs).map(paragraph => paragraph.text)
+  return toSpokenParagraphs(paragraphs, { homophones: true }).map(paragraph => paragraph.text)
 }
 
 describe('toSpokenParagraphs', () => {
@@ -48,9 +48,15 @@ describe('toSpokenParagraphs', () => {
   })
 
   it('reports every change', () => {
-    assert.deepEqual(toSpokenParagraphs(['命令行反对TRACE'])[0].changes, [
+    assert.deepEqual(toSpokenParagraphs(['命令行反对TRACE'], { homophones: true })[0].changes, [
       { from: '命令行', to: '命令航' },
       { from: 'TRACE', to: 'Trace' },
     ])
+  })
+
+  it('keeps polyphones when homophones are off', () => {
+    const [paragraph] = toSpokenParagraphs(['唐代的僧一行在命令行里反对《TRACE Act》'], { homophones: false })
+    assert.equal(paragraph.text, '唐代的僧一行在命令行里反对Trace Act')
+    assert.deepEqual(paragraph.changes, [{ from: 'TRACE', to: 'Trace' }])
   })
 })

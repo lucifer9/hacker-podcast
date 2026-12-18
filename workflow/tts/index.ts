@@ -15,10 +15,13 @@ import {
   unVolcengineTTS,
 } from './unspeech'
 
-export function synthesize(text: string, gender: Gender, env: Env): Promise<Blob> {
-  const provider = env.TTS_PROVIDER?.trim().toLowerCase() || 'edge'
-  console.info('TTS_PROVIDER', env.TTS_PROVIDER)
+// 统一成小写，未配置时用 edge
+export function normalizeProvider(value: string | undefined): string {
+  return value?.trim().toLowerCase() || 'edge'
+}
 
+// 逐段合成的提供商；voxcpm2 是整期批量合成，不走这里（见 tts/voxcpm2）
+export function synthesize(text: string, gender: Gender, env: Env, provider: string): Promise<Blob> {
   switch (provider) {
     case 'edge':
       return edgeTTS(text, gender, env)

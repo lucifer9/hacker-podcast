@@ -1,6 +1,6 @@
 import { literalRules, regexRules, spelledAcronyms, yixingContext, yixingNames } from './pronunciation'
 
-// 把台本段落改写成送去合成的文本：多音词换同音字、形似单词的全大写缩写改成首字母大写、去掉书名号。
+// 把台本段落改写成送去合成的文本：多音词换同音字（可关）、形似单词的全大写缩写改成首字母大写、去掉书名号。
 // 网站显示的台本不变。所有替换都与原文等长，所以可以在原文的分词结果上定位，并锁住已替换的位置，
 // 先匹配的规则（更长、更具体）优先
 
@@ -83,8 +83,9 @@ function* acronymMatches(text: string): Generator<Replacement> {
   }
 }
 
-function rewriteParagraph(text: string, yixingIsPerson: boolean): SpokenParagraph {
-  const replacements = [...collectReplacements(text, yixingIsPerson), ...acronymMatches(text)]
+function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: boolean): SpokenParagraph {
+  const homophoneReplacements = homophones ? collectReplacements(text, yixingIsPerson) : []
+  const replacements = [...homophoneReplacements, ...acronymMatches(text)]
     .sort((a, b) => a.start - b.start)
 
   let spoken = ''
@@ -101,8 +102,13 @@ function rewriteParagraph(text: string, yixingIsPerson: boolean): SpokenParagrap
   }
 }
 
+export interface SpokenOptions {
+  // 多音词换同音字。VoxCPM2 按上下文能读对原文，换字后反而会读错或断错词，所以只对 qwen 等引擎开启
+  homophones: boolean
+}
+
 // 按整期处理：是否提到僧一行要看全部台本，后面的段落常只写简称
-export function toSpokenParagraphs(paragraphs: string[]): SpokenParagraph[] {
+export function toSpokenParagraphs(paragraphs: string[], { homophones }: SpokenOptions): SpokenParagraph[] {
   const yixingIsPerson = paragraphs.some(paragraph => yixingContext.test(paragraph))
-  return paragraphs.map(paragraph => rewriteParagraph(paragraph, yixingIsPerson))
+  return paragraphs.map(paragraph => rewriteParagraph(paragraph, yixingIsPerson, homophones))
 }
