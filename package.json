@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test 'workflow/**/*.test.ts'",
     "workflow": "tsx --env-file-if-exists=.env workflow/cli.ts",
+    "colab-asr": "tsx workflow/tools/colab-asr/cli.ts",
     "prepare": "simple-git-hooks",
     "doctor": "npx react-doctor@latest"
   },

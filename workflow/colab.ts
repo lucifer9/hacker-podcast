@@ -46,35 +46,112 @@ function commandOutput(error: unknown): string {
   return `${stdout}${stderr}`.trim()
 }
 
-// 按 gpus 顺序申请，返回拿到的型号。有 GPU 只是暂时没空闲时抛 GpuUnavailableError，可以稍后重试；
-// 鉴权等错误或所有 GPU 都无权限时抛普通错误
-export async function createSession(name: string, gpus: string[], signal: AbortSignal): Promise<string> {
-  let rejected = 0
-  for (const gpu of gpus) {
-    try {
-      await colab(['new', '-s', name, '--gpu', gpu], { timeoutMs: 5 * 60_000, signal })
-      return gpu
-    }
-    catch (error) {
-      const output = commandOutput(error)
-      const failure = classifyNewSessionFailure(output)
-      if (failure === 'fatal')
-        throw new Error(`colab new 失败：${output}`, { cause: error })
-      if (failure === 'rejected') {
-        rejected++
-        console.warn(`[colab] 账号没有 ${gpu} 的使用权限`)
-      }
-      else {
-        console.info(`[colab] 没有空闲的 ${gpu}`)
-      }
-    }
+export interface ColabSession {
+  name: string
+  gpu: string
+}
+
+// 每种 GPU 用各自的会话名并发申请：hn-production-2026-12-20-a100
+export function gpuSessionName(baseName: string, gpu: string): string {
+  return `${baseName}-${gpu.toLowerCase()}`
+}
+
+type NewSessionOutcome = { gpu: string, kind: 'ok' | 'aborted' } | { gpu: string, kind: NewSessionFailure, output: string }
+
+async function tryNewSession(baseName: string, gpu: string, signal: AbortSignal): Promise<NewSessionOutcome> {
+  try {
+    await colab(['new', '-s', gpuSessionName(baseName, gpu), '--gpu', gpu], { timeoutMs: 5 * 60_000, signal })
+    return { gpu, kind: 'ok' }
   }
-  if (rejected === gpus.length)
+  catch (error) {
+    if (signal.aborted)
+      return { gpu, kind: 'aborted' }
+    const output = commandOutput(error)
+    return { gpu, kind: classifyNewSessionFailure(output), output }
+  }
+}
+
+// gpus 同时申请，用最先拿到的（同时拿到时按 gpus 顺序取前面的），其余请求取消、已拿到的会话释放。
+// 有 GPU 只是暂时没空闲时抛 GpuUnavailableError，可以稍后重试；鉴权等错误或所有 GPU 都无权限时抛普通错误
+export async function createSession(baseName: string, gpus: string[], signal: AbortSignal): Promise<ColabSession> {
+  await rememberForeignAssignments()
+  const losers = new AbortController()
+  const outcomes = await Promise.all(gpus.map(gpu =>
+    tryNewSession(baseName, gpu, AbortSignal.any([signal, losers.signal])).then((outcome) => {
+      if (outcome.kind === 'ok')
+        losers.abort()
+      return outcome
+    }),
+  ))
+  const winner = outcomes.find(outcome => outcome.kind === 'ok')
+  for (const outcome of outcomes) {
+    if (outcome !== winner)
+      stopSession(gpuSessionName(baseName, outcome.gpu))
+  }
+  // 被取消或超时的 colab new 可能已在服务端分到了机器，本机却没记下会话名
+  await stopOrphanedSessions(gpus)
+  signal.throwIfAborted()
+  if (winner)
+    return { name: gpuSessionName(baseName, winner.gpu), gpu: winner.gpu }
+
+  for (const outcome of outcomes) {
+    if (outcome.kind === 'fatal')
+      throw new Error(`colab new 失败：${outcome.output}`)
+    if (outcome.kind === 'rejected')
+      console.warn(`[colab] 账号没有 ${outcome.gpu} 的使用权限`)
+    if (outcome.kind === 'capacity')
+      console.info(`[colab] 没有空闲的 ${outcome.gpu}`)
+  }
+  if (outcomes.every(outcome => outcome.kind === 'rejected'))
     throw new Error(`账号没有这些 GPU 的使用权限：${gpus.join(', ')}`)
   throw new GpuUnavailableError(`没有空闲的 GPU：${gpus.join(', ')}`)
 }
 
-// 释放会话。也用在进程收到 SIGTERM 时，所以是同步调用；会话不存在时 CLI 退出码为 1，属于正常情况
+interface Assignment {
+  // 本机没记下会话名的分配为 ?
+  name: string
+  endpoint: string
+  hardware: string
+}
+
+// colab sessions 每行：[name] endpoint | Hardware: X | Shape: Y | Variant: Z
+export function parseAssignments(output: string): Assignment[] {
+  return [...output.matchAll(/^\[(.+?)\] (\S+) \| Hardware: (\S+)/gm)]
+    .map(([, name, endpoint, hardware]) => ({ name, endpoint, hardware }))
+}
+
+async function listAssignments(): Promise<Assignment[]> {
+  return parseAssignments(await colab(['sessions'], { timeoutMs: 60_000 }))
+}
+
+// 本进程第一次申请前就存在的无名分配（比如在浏览器里开的笔记本）不归 workflow 管，清理孤儿时跳过
+let foreignEndpoints: Set<string> | undefined
+
+async function rememberForeignAssignments(): Promise<void> {
+  if (foreignEndpoints)
+    return
+  const assignments = await listAssignments()
+  foreignEndpoints = new Set(assignments.filter(assignment => assignment.name === '?').map(assignment => assignment.endpoint))
+}
+
+// 释放本进程申请过程中留下的无名分配：型号在 gpus 里、且不是本进程开始前就有的。
+// 和 stopSession 一样不抛错，失败只打日志
+export async function stopOrphanedSessions(gpus: string[]): Promise<void> {
+  const hardware = new Set(gpus.map(gpu => gpu.toUpperCase()))
+  try {
+    const orphans = (await listAssignments()).filter(assignment =>
+      assignment.name === '?' && hardware.has(assignment.hardware) && !foreignEndpoints?.has(assignment.endpoint))
+    for (const orphan of orphans) {
+      console.warn(`[colab] 释放申请中途留下的 ${orphan.hardware} 会话 ${orphan.endpoint}`)
+      stopSession(orphan.endpoint)
+    }
+  }
+  catch (error) {
+    console.error(`[colab] 检查残留会话失败，请用 colab --auth=adc sessions 查看`, commandOutput(error))
+  }
+}
+
+// 释放会话，name 可以是会话名或 endpoint。也用在进程收到 SIGTERM 时，所以是同步调用；会话不存在时 CLI 退出码为 1，属于正常情况
 // 不抛错：它在 finally 里运行，不能盖掉原来的错误；释放失败会持续消耗计算单元，打 error 日志
 export function stopSession(name: string): void {
   try {

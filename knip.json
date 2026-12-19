@@ -6,6 +6,7 @@
     "app/**/route.ts",
     "app/robots.ts",
     "app/sitemap.ts",
-    "workflow/cli.ts"
+    "workflow/cli.ts",
+    "workflow/tools/colab-asr/cli.ts"
   ]
 }

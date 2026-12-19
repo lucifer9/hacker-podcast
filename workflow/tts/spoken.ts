@@ -1,6 +1,6 @@
 import { literalRules, regexRules, spelledAcronyms, yixingContext, yixingNames } from './pronunciation'
 
-// 把台本段落改写成送去合成的文本：多音词换同音字（可关）、形似单词的全大写缩写改成首字母大写、去掉书名号。
+// 把台本段落改写成送去合成的文本：多音词换同音字（可关，可加引号）、形似单词的全大写缩写改成首字母大写、去掉书名号。
 // 网站显示的台本不变。所有替换都与原文等长，所以可以在原文的分词结果上定位，并锁住已替换的位置，
 // 先匹配的规则（更长、更具体）优先
 
@@ -83,8 +83,13 @@ function* acronymMatches(text: string): Generator<Replacement> {
   }
 }
 
-function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: boolean): SpokenParagraph {
-  const homophoneReplacements = homophones ? collectReplacements(text, yixingIsPerson) : []
+function quote(replacement: Replacement): Replacement {
+  return { ...replacement, spoken: `“${replacement.spoken}”` }
+}
+
+function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: HomophoneMode): SpokenParagraph {
+  const collected = homophones === 'off' ? [] : collectReplacements(text, yixingIsPerson)
+  const homophoneReplacements = homophones === 'quoted' ? collected.map(quote) : collected
   const replacements = [...homophoneReplacements, ...acronymMatches(text)]
     .sort((a, b) => a.start - b.start)
 
@@ -102,9 +107,15 @@ function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: boo
   }
 }
 
+// 多音词换同音字：
+// - off：不换。VoxCPM2 按上下文能读对原文，换字后反而会读错或断错词
+// - quoted：换字后把整个原词用中文引号包起来，如“音乐”→“音越”。Qwen3-TTS 读换过字的词常断错，
+//   试听里加引号后能当成一个词来读（“音越”明显改善，其余与不加引号相当），ASCII 引号略差
+// - plain：只换字，其余提供商
+export type HomophoneMode = 'off' | 'plain' | 'quoted'
+
 export interface SpokenOptions {
-  // 多音词换同音字。VoxCPM2 按上下文能读对原文，换字后反而会读错或断错词，所以只对 qwen 等引擎开启
-  homophones: boolean
+  homophones: HomophoneMode
 }
 
 // 按整期处理：是否提到僧一行要看全部台本，后面的段落常只写简称

@@ -1,5 +1,10 @@
 import type { Env } from '../context'
 import type { Gender } from './types'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
 import { $fetch } from 'ofetch'
 import { createAudioBlob, parseAudioSpeed } from './config'
 
@@ -65,6 +70,28 @@ function assertNotTruncated(text: string, wav: ArrayBuffer, rate: number | undef
     throw new Error(`qwen TTS 音频疑似提前截断：${chars} 字只有 ${seconds.toFixed(2)}s（下限 ${minSeconds.toFixed(2)}s）`)
 }
 
+const execFileAsync = promisify(execFile)
+
+// 本机引擎句间停顿随种子波动很大：同一段 130 字，一个种子有 6 处 1.0～1.7s 的停顿，另一个最长 0.5s。
+// 重新合成一次要 70～86s 还未必变好，所以直接把超过 0.4s 的停顿压到约 0.4s（试听比较过 0.3/0.4/0.5s），正常的短停顿不动。
+// ffmpeg 8 的 silenceremove 保留的最长静音约为 stop_duration + stop_silence
+const pauseFilter = 'silenceremove=stop_periods=-1:stop_duration=0.2:stop_threshold=-40dB:stop_silence=0.2'
+
+async function capLongPauses(wav: ArrayBuffer): Promise<ArrayBuffer> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'qwen-pause-'))
+  try {
+    const input = path.join(dir, 'in.wav')
+    const output = path.join(dir, 'out.wav')
+    await writeFile(input, new Uint8Array(wav))
+    await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-i', input, '-af', pauseFilter, output], { timeout: 60_000 })
+    const capped = await readFile(output)
+    return capped.buffer.slice(capped.byteOffset, capped.byteOffset + capped.byteLength)
+  }
+  finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 // 本机 qwen_tts --serve：每个进程启动时加载一种克隆声音，因此声音 ID 即该进程的服务地址。
 // qwen_tts 只接受汉字文本，多音字由 audio.ts 合成前统一换成同音字（tts/spoken.ts）
 export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<Blob> {
@@ -87,5 +114,9 @@ export async function qwenTTS(text: string, gender: Gender, env: Env): Promise<B
   })
 
   assertNotTruncated(text, body, rate)
-  return createAudioBlob(body)
+  const capped = await capLongPauses(body)
+  const [before, after] = [wavDurationSeconds(body), wavDurationSeconds(capped)]
+  if (before - after > 0.5)
+    console.info(`[qwen] 压缩长停顿 ${before.toFixed(1)}s → ${after.toFixed(1)}s`)
+  return createAudioBlob(capped)
 }

@@ -11,7 +11,7 @@ export const stepNames = {
   audioSegment(provider: string, index: number): string {
     return `synthesize audio segment ${provider} ${index + 1}`
   },
-  // 整期分段的最终选用结果（VoxCPM2 或兜底引擎）
+  // 整期分段的最终选用结果（Colab 引擎或兜底引擎）
   audioSegments(provider: string): string {
     return `synthesize audio segments ${provider}`
   },

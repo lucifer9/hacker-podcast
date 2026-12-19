@@ -19,6 +19,7 @@ const envSchema = z.object({
   TTS_FALLBACK_PROVIDER: optionalString,
   COLAB_GPUS: optionalString,
   VOXCPM2_REF_AUDIO: optionalString,
+  QWEN_COLAB_REF_AUDIO: optionalString,
   TTS_API_URL: optionalString,
   TTS_API_ID: optionalString,
   TTS_API_KEY: optionalString,

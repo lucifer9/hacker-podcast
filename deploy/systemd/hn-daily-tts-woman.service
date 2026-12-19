@@ -1,5 +1,5 @@
 [Unit]
-Description=Hacker Podcast Qwen3-TTS 女声（xiaoxiao 克隆，端口 18091）
+Description=Hacker Podcast Qwen3-TTS 女声（冰冰，端口 18091）
 # 由 hn-daily-workflow@ 通过 Wants= 拉起，workflow 结束后自动停止以释放内存
 StopWhenUnneeded=yes
 
@@ -8,10 +8,12 @@ Type=simple
 WorkingDirectory=%h/qwen3-tts
 # Neoverse-N1 实测：int8 decoder 卷积使 RTF 2.0 → 1.86，波形误差 -62.6 dBFS
 Environment=QWEN_SD_INT8=1
-# --emo-ref 给每句加一段 Edge Xiaoxiao 原声（voices/xiaoxiao_ref.wav，文本见同名 .txt）作 ICL 前缀，
-# 稳住短句的音高和语速。前缀让 talker prefill 变长，而服务默认把 OpenBLAS 限为 1 线程，
-# 放开后每句耗时 28～40s → 14～27s（输出差异约 -84 dB）
+# 声音与 qwen-colab 相同：x-vector（voices/bingbing.bin，用 qwen3-tts-1.7b-base 从参考音提取）
+# 加 --emo-ref 参考原声（voices/bingbing_ref.wav，即 deploy/qwen-colab/host-ref.wav，文本见同名 .txt）作 ICL 前缀，
+# 稳住短句的音高和语速。参考音须以完整句子结尾，否则句首的短词容易被吞。
+# 前缀让 talker prefill 变长，而服务默认把 OpenBLAS 限为 1 线程，QWEN_BLAS_OWN=0 放开；
+# 27.9s 的参考音下短句每句约 20s，130 字的长段 70～86s（旧 14.5s 的 xiaoxiao 参考音每句 14～27s）
 Environment=QWEN_BLAS_OWN=0
-ExecStart=%h/qwen3-tts/qwen_tts -d %h/qwen3-tts/qwen3-tts-1.7b --int8 --load-voice %h/qwen3-tts/voices/xiaoxiao.bin --xvector-only --emo-ref %h/qwen3-tts/voices/xiaoxiao_ref.wav --emo-ref-text "今天这期我们聊聊本地大模型。很多人关心，家里的电脑能不能跑起来？其实只要显存够用，下载一个量化过的模型，配置半小时左右就能开始用了。" --max-request-seconds 120 --serve 18091 --silent
+ExecStart=%h/qwen3-tts/qwen_tts -d %h/qwen3-tts/qwen3-tts-1.7b --int8 --load-voice %h/qwen3-tts/voices/bingbing.bin --xvector-only --emo-ref %h/qwen3-tts/voices/bingbing_ref.wav --emo-ref-text "谈到了这件事情。九年级语文的新教材，用简爱和唐诗三百首的整本书阅读替换了原有的艾青诗选和水浒传。在题为《读简爱更要看到人生成长-由义务教育语文教材上新说起》的这篇报道当中，记者注意到，简爱入选新语文教材引发了热议：有家长担忧啊，就十四五岁的孩子情窦初开，身心尚未成熟。" --max-request-seconds 120 --serve 18091 --silent
 Restart=on-failure
 RestartSec=5s

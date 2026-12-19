@@ -1,6 +1,7 @@
-import type { WorkflowContext } from './context'
+import type { Env, WorkflowContext } from './context'
 import type { Step, StepConfig } from './runner'
-import type { SpokenParagraph } from './tts/spoken'
+import type { ColabEngine } from './tts/colab-episode'
+import type { HomophoneMode, SpokenParagraph } from './tts/spoken'
 import type { Gender } from './tts/types'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -8,12 +9,14 @@ import { audioPath, writeFileAtomic } from '@/lib/storage'
 import { stepNames } from './names'
 import { raceWithFallback } from './race'
 import { normalizeProvider, synthesize } from './tts'
+import { readRefText, synthesizeEpisodeOnColab } from './tts/colab-episode'
+import { qwenColabEngine } from './tts/qwen-colab'
 import { toSpokenParagraphs } from './tts/spoken'
-import { readRefText, synthesizeEpisodeOnColab } from './tts/voxcpm2'
+import { voxcpm2Engine } from './tts/voxcpm2'
 import { concatAudioFiles } from './utils'
 
-// 单人播报，所有段落都用男声
-const hostGender: Gender = '男'
+// 单人播报，主播冰冰，所有段落都用女声
+const hostGender: Gender = '女'
 
 // 段间补的静音。qwen 男声段内逗号停顿约 0.3s、句号约 0.6～0.8s，分段首尾自带约 0.16s，
 // 补 0.6s 后段间约 0.76s，略长于句号，听起来像讲完一段话
@@ -26,7 +29,7 @@ const segmentStepConfig: StepConfig = {
 }
 
 // Colab 拿不到 GPU 时每 10 分钟再试一轮，3 轮后让兜底引擎（本机 qwen）同时开跑；
-// qwen 先跑完而 Colab 已在合成时最多再等 20 分钟，优先用 VoxCPM2 的声音。最坏约 1 小时 20 分钟，systemd 单元超时 3 小时
+// qwen 先跑完而 Colab 已在合成时最多再等 20 分钟，优先用 Colab 的结果。最坏约 1 小时 20 分钟，systemd 单元超时 3 小时
 const colabRace = {
   roundIntervalMs: 10 * 60_000,
   fallbackAfterRounds: 3,
@@ -42,7 +45,33 @@ const raceStepConfig: StepConfig = {
 }
 
 const defaultColabGpus = 'L4,A100'
-const defaultRefAudio = 'deploy/voxcpm2/host-ref.wav'
+
+// 在 Colab 上整期批量合成的提供商。参考音的文本放在同名 .txt 里
+interface ColabProvider {
+  engine: ColabEngine
+  refAudio: (env: Env) => string
+  homophones: HomophoneMode
+}
+
+const colabProviders = new Map<string, ColabProvider>([
+  // 参考音仍是阿迪的男声（Edge Yunyang），换成冰冰要配 VOXCPM2_REF_AUDIO
+  ['voxcpm2', {
+    engine: voxcpm2Engine,
+    refAudio: env => env.VOXCPM2_REF_AUDIO || 'deploy/voxcpm2/host-ref.wav',
+    homophones: 'off',
+  }],
+  // 参考音为 Edge Xiaoxiao 念的开场白和结束语
+  ['qwen-colab', {
+    engine: qwenColabEngine,
+    refAudio: env => env.QWEN_COLAB_REF_AUDIO || 'deploy/qwen-colab/host-ref.wav',
+    homophones: 'quoted',
+  }],
+])
+
+// 逐段合成的提供商：本机 qwen 与 qwen-colab 同为 Qwen3-TTS，同样加引号
+function homophoneMode(provider: string): HomophoneMode {
+  return provider === 'qwen' ? 'quoted' : 'plain'
+}
 
 const mergeStepConfig: StepConfig = {
   retries: 2,
@@ -51,7 +80,7 @@ const mergeStepConfig: StepConfig = {
 }
 
 // 旧的双人台本格式，单人台本里出现说明模型没按要求输出
-const speakerLabel = /^(?:男|女|阿迪|莓莓)[:：]/
+const speakerLabel = /^(?:男|女|阿迪|莓莓|冰冰)[:：]/
 
 // 台本每个非空行是一段，各自合成一个音频分段
 export function parseParagraphs(podcastContent: string): string[] {
@@ -73,7 +102,7 @@ function logRewrites(paragraph: SpokenParagraph): void {
 
 // 逐段调用提供商合成，每段一个 checkpoint；signal 触发时在段与段之间退出
 async function synthesizeEachSegment(provider: string, paragraphs: string[], step: Step, ctx: WorkflowContext, signal?: AbortSignal): Promise<string[]> {
-  const spoken = toSpokenParagraphs(paragraphs, { homophones: true })
+  const spoken = toSpokenParagraphs(paragraphs, { homophones: homophoneMode(provider) })
   const segmentsDir = path.join(ctx.runDir, 'segments', provider)
 
   const segments: string[] = []
@@ -96,32 +125,31 @@ async function synthesizeEachSegment(provider: string, paragraphs: string[], ste
   return segments
 }
 
-// VoxCPM2 在 Colab 上整期合成，与兜底引擎竞速；选中的结果整体存一个 checkpoint，重跑时直接复用
-async function synthesizeWithVoxcpm2(paragraphs: string[], step: Step, ctx: WorkflowContext): Promise<string[]> {
+// 在 Colab 上整期合成，与兜底引擎竞速；选中的结果整体存一个 checkpoint，重跑时直接复用
+async function synthesizeOnColab(provider: string, colab: ColabProvider, paragraphs: string[], step: Step, ctx: WorkflowContext): Promise<string[]> {
   const { env } = ctx
   const fallbackProvider = env.TTS_FALLBACK_PROVIDER ? normalizeProvider(env.TTS_FALLBACK_PROVIDER) : undefined
-  if (fallbackProvider === 'voxcpm2')
-    throw new Error('TTS_FALLBACK_PROVIDER 不能是 voxcpm2')
+  if (fallbackProvider && colabProviders.has(fallbackProvider))
+    throw new Error(`TTS_FALLBACK_PROVIDER 不能是 Colab 提供商 ${fallbackProvider}`)
 
-  // VoxCPM2 能按上下文读对多音字，换同音字反而读错，所以只改写缩写和书名号
-  const spoken = toSpokenParagraphs(paragraphs, { homophones: false })
+  const spoken = toSpokenParagraphs(paragraphs, { homophones: colab.homophones })
   spoken.forEach(logRewrites)
-  const refAudio = path.resolve(env.VOXCPM2_REF_AUDIO || defaultRefAudio)
+  const refAudio = path.resolve(colab.refAudio(env))
   const options = {
     sessionName: `hn-${ctx.runEnv}-${ctx.today}`,
     gpus: (env.COLAB_GPUS || defaultColabGpus).split(',').map(gpu => gpu.trim()).filter(Boolean),
     refAudio,
     refText: await readRefText(refAudio),
-    outDir: path.join(ctx.runDir, 'segments', 'voxcpm2'),
+    outDir: path.join(ctx.runDir, 'segments', provider),
   }
 
-  return await step.do(stepNames.audioSegments('voxcpm2'), raceStepConfig, async () => {
+  return await step.do(stepNames.audioSegments(provider), raceStepConfig, async () => {
     const { winner, value } = await raceWithFallback(
-      (signal, onStarted) => synthesizeEpisodeOnColab(spoken.map(paragraph => paragraph.text), options, signal, onStarted),
+      (signal, onStarted) => synthesizeEpisodeOnColab(colab.engine, spoken.map(paragraph => paragraph.text), options, signal, onStarted),
       fallbackProvider ? signal => synthesizeEachSegment(fallbackProvider, paragraphs, step, ctx, signal) : undefined,
       colabRace,
     )
-    console.info(`[audio] 采用 ${winner === 'preferred' ? 'voxcpm2' : fallbackProvider} 的分段`)
+    console.info(`[audio] 采用 ${winner === 'preferred' ? provider : fallbackProvider} 的分段`)
     return value
   })
 }
@@ -131,8 +159,9 @@ export async function processAudio(podcastContent: string, audioKey: string, ste
   const paragraphs = parseParagraphs(podcastContent)
   const provider = normalizeProvider(ctx.env.TTS_PROVIDER)
   console.info('TTS_PROVIDER', provider)
-  const segments = provider === 'voxcpm2'
-    ? await synthesizeWithVoxcpm2(paragraphs, step, ctx)
+  const colab = colabProviders.get(provider)
+  const segments = colab
+    ? await synthesizeOnColab(provider, colab, paragraphs, step, ctx)
     : await synthesizeEachSegment(provider, paragraphs, step, ctx)
 
   return await step.do(stepNames.mergeAudioSegments, mergeStepConfig, async () => {

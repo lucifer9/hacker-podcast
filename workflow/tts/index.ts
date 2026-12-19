@@ -20,7 +20,7 @@ export function normalizeProvider(value: string | undefined): string {
   return value?.trim().toLowerCase() || 'edge'
 }
 
-// 逐段合成的提供商；voxcpm2 是整期批量合成，不走这里（见 tts/voxcpm2）
+// 逐段合成的提供商；voxcpm2、qwen-colab 在 Colab 上整期批量合成，不走这里（见 tts/colab-episode.ts）
 export function synthesize(text: string, gender: Gender, env: Env, provider: string): Promise<Blob> {
   switch (provider) {
     case 'edge':

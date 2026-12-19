@@ -1,9 +1,9 @@
 [Unit]
 Description=Hacker Podcast workflow (--date %i)
 After=network-online.target
-# 本机 qwen TTS 服务（TTS_PROVIDER=qwen，或 voxcpm2 的兜底 TTS_FALLBACK_PROVIDER=qwen；单人播报只用男声）；workflow 结束后随之停止
-Wants=hn-daily-tts-man.service
-After=hn-daily-tts-man.service
+# 本机 qwen TTS 服务（TTS_PROVIDER=qwen，或 Colab 提供商的兜底 TTS_FALLBACK_PROVIDER=qwen；单人播报只用女声）；workflow 结束后随之停止
+Wants=hn-daily-tts-woman.service
+After=hn-daily-tts-woman.service
 
 [Service]
 Type=oneshot
