@@ -170,6 +170,13 @@ export const regexRules: RegexRule[] = [
     spoken: match => `崇${match.slice(1)}`,
     note: 'chóng：重启、重新等，“重要”“严重”不在其列',
   },
+  {
+    // “帧”只有 zhēn 一个读音，但 Qwen3-TTS 会读成“支”（2026-12-19 一期“每秒只能跑 17 帧”三个种子都读错）。
+    // 分词会把“一帧”切成一个词，所以连同前面的数量字一起匹配；换“真”时“真率”会被断成“真热爱”，“侦”读得稳
+    pattern: new RegExp(`[${countChars}]*帧`, 'g'),
+    spoken: match => match.replace('帧', '侦'),
+    note: 'zhēn：帧、一帧、每一帧、帧率、关键帧',
+  },
 ]
 
 // 英文全大写缩写默认逐字母念；像单词的（TRACE、NVIDIA、CUDA）改成首字母大写念成单词。

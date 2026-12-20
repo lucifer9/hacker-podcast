@@ -27,6 +27,13 @@ describe('toSpokenParagraphs', () => {
     assert.deepEqual(spoken('代码行号'), ['代码航号'])
   })
 
+  it('reads 帧 as zhēn with its counting words', () => {
+    assert.deepEqual(spoken('每秒只能跑 17 帧。'), ['每秒只能跑 17 侦。'])
+    assert.deepEqual(spoken('帧率掉到三十以下'), ['侦率掉到三十以下'])
+    assert.deepEqual(spoken('插入一个关键帧'), ['插入一个关键侦'])
+    assert.deepEqual(spoken('逐帧分析每一帧画面，一帧一帧地看'), ['逐侦分析每一侦画面，一侦一侦地看'])
+  })
+
   it('does not guess 一行 without a line noun', () => {
     assert.deepEqual(spoken('代表团一行抵达'), ['代表团一行抵达'])
     assert.deepEqual(spoken('考察团一行三人'), ['考察团一行三人'])
