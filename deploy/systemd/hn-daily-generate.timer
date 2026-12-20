@@ -4,7 +4,10 @@ Description=Generate the current UTC day's Hacker Podcast episode (06:00 CST)
 [Timer]
 # 06:00 CST 即 22:00 UTC，提前两小时生成当天（UTC）的节目，约 07:00 CST 前完成，
 # 赶在 08:00 CST 前被播客客户端抓取；代价是错过当天最后两小时的排名变化。
-# 不设 Persistent：错过后补跑时 today 可能已是下一个 UTC 日，交给 recover 定时器按 yesterday 补
+# 不设 Persistent，避免重启机器后补跑。但 systemd 按上次触发时间排下一次（与 Persistent 无关，那只决定
+# 是否写 stamp 文件跨重启保留），定时器停掉再启动（disable/enable、stop/start）会立刻补跑错过的那次。
+# 补跑时 today 可能已是下一个 UTC 日，所以 workflow 带 --today-after-utc-hour 20，20:00 UTC 前启动就跳过，
+# 交给 recover 定时器按 yesterday 补
 OnCalendar=*-*-* 06:00:00 Asia/Shanghai
 Unit=hn-daily-workflow@today.service
 

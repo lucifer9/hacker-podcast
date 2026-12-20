@@ -23,7 +23,7 @@ pnpm build                  # 构建应用
 pnpm start                  # 生产服务器 (vinext start)
 pnpm typecheck              # tsc --noEmit 类型检查
 pnpm lint:fix               # 自动修复 ESLint 问题 (优先使用)
-pnpm workflow --date today  # 运行 workflow（tsx，读取 .env）；--date today|yesterday|YYYY-MM-DD，--if-missing
+pnpm workflow --date today  # 运行 workflow（tsx，读取 .env）；--date today|yesterday|YYYY-MM-DD，--if-missing，--today-after-utc-hour N
 ```
 
 **验证变更顺序**: `pnpm lint:fix` → `pnpm typecheck` → `pnpm build`
@@ -87,7 +87,7 @@ vinext 在 Vite 上重新实现 Next.js API (~94% 覆盖率)，编码时需注�
 
 ## Workflow 架构要点
 
-- **触发**: systemd timer，`hn-daily-generate.timer` 每天 06:00 CST（22:00 UTC）以 `--date today` 生成当天（UTC），赶在 08:00 CST 前被播客客户端抓取；`hn-daily-recover.timer` 每天 16:00 CST 以 `--date yesterday` 补跑缺失的同一期；两者都带 `--if-missing`，`flock` 保证同时只运行一个。生成定时器不设 `Persistent`，避免错过后在下一个 UTC 日补跑成错误日期。RSS 路由为 `force-dynamic`，每次请求现读，节目生成后下一次抓取即可拿到
+- **触发**: systemd timer，`hn-daily-generate.timer` 每天 06:00 CST（22:00 UTC）以 `--date today` 生成当天（UTC），赶在 08:00 CST 前被播客客户端抓取；`hn-daily-recover.timer` 每天 16:00 CST 以 `--date yesterday` 补跑缺失的同一期；两者都带 `--if-missing`，`flock` 保证同时只运行一个。生成定时器不设 `Persistent`，避免重启机器后在下一个 UTC 日补跑成错误日期；但 systemd 按上次触发时间排下一次（与 `Persistent` 无关），定时器停掉再启动（`disable`/`enable`、`stop`/`start`）会立刻补跑错过的那次，所以 workflow 单元带 `--today-after-utc-hour 20`：`--date today` 在 20:00 UTC 之前启动就跳过，交给 recover 补；暂停定时器后要在 08:00 CST（00:00 UTC）前恢复才会补出当天节目，否则等 16:00 CST 的 recover。RSS 路由为 `force-dynamic`，每次请求现读，节目生成后下一次抓取即可拿到
 - **Checkpoint**: 每步结果存于 `data/runs/{env}/{date}/steps/`，失败重跑时复用。成功后 production 把整个目录移到 `data/run-archives/{env}/{date}/`（含分段音频，供排查内容；移走后再跑同一天会全部重新生成），dev 直接删除；production 的 `runs/` 与 `run-archives/` 只保留最近 `keepRunDays`（7）天
 - **截断检查**: 所有 `generateText` 步骤 `finishReason` 不是 `stop` 就抛错重试（思考模型推理会占掉 `OPENAI_MAX_TOKENS` 的大半，台本曾被截在半句）
 - **开发模式**: `NODE_ENV != production` 时只处理 1 篇文章（生产 10 篇）

@@ -10,5 +10,6 @@ Type=oneshot
 WorkingDirectory=%h/hacker-podcast
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 TimeoutStartSec=3h
-# 同一时间只允许一个 workflow 运行；拿不到锁时直接跳过，下一轮再试
-ExecStart=/usr/bin/flock -n -E 0 %h/hacker-podcast/data/.workflow.lock %h/hacker-podcast/node_modules/.bin/tsx --env-file-if-exists=.env workflow/cli.ts --date %i --if-missing
+# 同一时间只允许一个 workflow 运行；拿不到锁时直接跳过，下一轮再试。
+# --today-after-utc-hour 只对 today 实例生效：20:00 UTC 之前启动（定时器停后再启动时的过晚补跑）就跳过
+ExecStart=/usr/bin/flock -n -E 0 %h/hacker-podcast/data/.workflow.lock %h/hacker-podcast/node_modules/.bin/tsx --env-file-if-exists=.env workflow/cli.ts --date %i --if-missing --today-after-utc-hour 20
