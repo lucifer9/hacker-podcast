@@ -13,10 +13,11 @@ describe('toSpokenParagraphs', () => {
     assert.deepEqual(spoken('按回车换行之后'), ['按回车换航之后'])
     assert.deepEqual(spoken('银行行长'), ['银行航长'])
     assert.deepEqual(spoken('重新启动服务'), ['崇新启动服务'])
+    assert.deepEqual(spoken('该怎么做净室开发'), ['该怎么做静室开发'])
   })
 
   it('leaves matches that straddle word boundaries alone', () => {
-    for (const text of ['很多行为', '判断行为', '应该行动', '进行内部审查', '执行长', '这一行动', '进行数据分析', '加重新的负担', '重装上阵'])
+    for (const text of ['很多行为', '判断行为', '应该行动', '进行内部审查', '执行长', '这一行动', '进行数据分析', '加重新的负担', '重装上阵', '干净室内'])
       assert.deepEqual(spoken(text), [text], text)
   })
 

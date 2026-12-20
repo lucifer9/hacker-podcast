@@ -34,6 +34,8 @@ const countChars = '0-9０１２３４５６７８９零〇一二两三四五六
 export const literalRules: [word: string, spoken: string][] = [
   // 本节目试听确认
   ['轻量', '轻亮'],
+  // Qwen3-TTS 把“净室开发”读错（2026-12-19 一期），“静室”同音且读得对
+  ['净室', '静室'],
 
   // tts-polyphone：行 háng 系列
   ['状态行', '状态航'],
