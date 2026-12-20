@@ -1,6 +1,6 @@
 import type { Env, WorkflowContext } from './context'
 import type { Step, StepConfig } from './runner'
-import type { ColabEngine } from './tts/colab-episode'
+import type { ColabEngine, ColabEpisodeOptions } from './tts/colab-episode'
 import type { HomophoneMode, SpokenParagraph } from './tts/spoken'
 import type { Gender } from './tts/types'
 import { stat } from 'node:fs/promises'
@@ -11,6 +11,7 @@ import { raceWithFallback } from './race'
 import { normalizeProvider, synthesize } from './tts'
 import { readRefText, synthesizeEpisodeOnColab } from './tts/colab-episode'
 import { qwenColabEngine } from './tts/qwen-colab'
+import { joinSentenceAudio, splitSentences } from './tts/sentences'
 import { toSpokenParagraphs } from './tts/spoken'
 import { voxcpm2Engine } from './tts/voxcpm2'
 import { concatAudioFiles } from './utils'
@@ -46,11 +47,16 @@ const raceStepConfig: StepConfig = {
 
 const defaultColabGpus = 'L4,A100'
 
+// 逐句合成时句与句之间补的静音（对照试听比较过 0.3s 和 0.4s）
+const sentenceGapSeconds = 0.4
+
 // 在 Colab 上整期批量合成的提供商。参考音的文本放在同名 .txt 里
 interface ColabProvider {
   engine: ColabEngine
   refAudio: (env: Env) => string
   homophones: HomophoneMode
+  // 按句末标点拆开逐句合成，再按 sentenceGapSeconds 拼回段落
+  splitSentences: boolean
 }
 
 const colabProviders = new Map<string, ColabProvider>([
@@ -59,12 +65,14 @@ const colabProviders = new Map<string, ColabProvider>([
     engine: voxcpm2Engine,
     refAudio: env => env.VOXCPM2_REF_AUDIO || 'deploy/voxcpm2/host-ref.wav',
     homophones: 'off',
+    splitSentences: false,
   }],
-  // 参考音为 Edge Xiaoxiao 念的开场白和结束语
+  // 参考音为冰冰的新闻朗读片段；整段合成时常把句号连着念过去，所以逐句合成
   ['qwen-colab', {
     engine: qwenColabEngine,
     refAudio: env => env.QWEN_COLAB_REF_AUDIO || 'deploy/qwen-colab/host-ref.wav',
     homophones: 'quoted',
+    splitSentences: true,
   }],
 ])
 
@@ -125,6 +133,31 @@ async function synthesizeEachSegment(provider: string, paragraphs: string[], ste
   return segments
 }
 
+// 整期一次送去 Colab；拆句时送的是全部句子，取回后按段拼回，返回值始终是每段一个音频
+async function synthesizeParagraphsOnColab(
+  colab: ColabProvider,
+  texts: string[],
+  options: ColabEpisodeOptions,
+  signal: AbortSignal,
+  onStarted: () => void,
+): Promise<string[]> {
+  if (!colab.splitSentences)
+    return await synthesizeEpisodeOnColab(colab.engine, texts, options, signal, onStarted)
+
+  const groups = texts.map(splitSentences)
+  const files = await synthesizeEpisodeOnColab(colab.engine, groups.flat(), options, signal, onStarted)
+  const paragraphs: string[] = []
+  let start = 0
+  for (const [index, group] of groups.entries()) {
+    const output = path.join(options.outDir, `paragraph-${String(index).padStart(3, '0')}.wav`)
+    await joinSentenceAudio(files.slice(start, start + group.length), output, sentenceGapSeconds)
+    paragraphs.push(output)
+    start += group.length
+  }
+  console.info(`[audio] ${groups.flat().length} 句按 ${sentenceGapSeconds}s 间隔拼回 ${paragraphs.length} 段`)
+  return paragraphs
+}
+
 // 在 Colab 上整期合成，与兜底引擎竞速；选中的结果整体存一个 checkpoint，重跑时直接复用
 async function synthesizeOnColab(provider: string, colab: ColabProvider, paragraphs: string[], step: Step, ctx: WorkflowContext): Promise<string[]> {
   const { env } = ctx
@@ -145,7 +178,7 @@ async function synthesizeOnColab(provider: string, colab: ColabProvider, paragra
 
   return await step.do(stepNames.audioSegments(provider), raceStepConfig, async () => {
     const { winner, value } = await raceWithFallback(
-      (signal, onStarted) => synthesizeEpisodeOnColab(colab.engine, spoken.map(paragraph => paragraph.text), options, signal, onStarted),
+      (signal, onStarted) => synthesizeParagraphsOnColab(colab, spoken.map(paragraph => paragraph.text), options, signal, onStarted),
       fallbackProvider ? signal => synthesizeEachSegment(fallbackProvider, paragraphs, step, ctx, signal) : undefined,
       colabRace,
     )
