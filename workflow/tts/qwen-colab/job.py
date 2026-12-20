@@ -45,8 +45,9 @@ def looks_truncated(text, seconds):
     return chars >= MIN_CHECKED_CHARS and seconds < chars * MIN_SECONDS_PER_CHAR
 
 
+# 儿化的“儿”不参与比对：Whisper 常把“这儿”写成“这”（2026-12-20 一句“聊到这儿”三个种子都被判不符）
 def hanzi(text):
-    return ''.join(re.findall(r'[\u4e00-\u9fff]', text))
+    return ''.join(re.findall(r'[\u4e00-\u9fff]', text)).replace('儿', '')
 
 
 # 模糊拼音：不分前后鼻音、平翘舌（Whisper 常把“冰冰”写成“彬彬”），检查只为发现漏字
