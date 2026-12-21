@@ -181,6 +181,11 @@ export const regexRules: RegexRule[] = [
   },
 ]
 
+// 不换字、只在 quoted 模式下加中文引号的词：Qwen3-TTS 会把它们拆开念。
+// 大语言模型：分词为“大|语言|模型”，2026-12-19 一期“帮人研发大语言模型”把“大”拖长，听起来像“大 / 语言模型”；
+// 对照试听里加引号比原文和“大型语言模型”都好
+export const quotedTerms = ['大语言模型']
+
 // 英文全大写缩写默认逐字母念；像单词的（TRACE、NVIDIA、CUDA）改成首字母大写念成单词。
 // 这些虽然形似单词，习惯上仍逐字母念
 export const spelledAcronyms = new Set(['GPIO', 'VRAM', 'DRAM', 'SRAM', 'SIMD', 'SSID', 'IEEE', 'UEFI'])

@@ -72,6 +72,13 @@ describe('toSpokenParagraphs', () => {
     ])
   })
 
+  it('quotes words Qwen splits apart only when quoted', () => {
+    const [paragraph] = toSpokenParagraphs(['帮人研发多模态大语言模型的能力'], { homophones: 'quoted' })
+    assert.equal(paragraph.text, '帮人研发多模态“大语言模型”的能力')
+    assert.deepEqual(paragraph.changes, [{ from: '大语言模型', to: '“大语言模型”' }])
+    assert.deepEqual(spoken('帮人研发大语言模型的能力'), ['帮人研发大语言模型的能力'])
+  })
+
   it('keeps polyphones when homophones are off', () => {
     const [paragraph] = toSpokenParagraphs(['唐代的僧一行在命令行里反对《TRACE Act》'], { homophones: 'off' })
     assert.equal(paragraph.text, '唐代的僧一行在命令行里反对Trace Act')

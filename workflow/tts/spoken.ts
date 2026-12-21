@@ -1,4 +1,4 @@
-import { literalRules, regexRules, spelledAcronyms, yixingContext, yixingNames } from './pronunciation'
+import { literalRules, quotedTerms, regexRules, spelledAcronyms, yixingContext, yixingNames } from './pronunciation'
 
 // 把台本段落改写成送去合成的文本：多音词换同音字（可关，可加引号）、形似单词的全大写缩写改成首字母大写、去掉书名号。
 // 网站显示的台本不变。所有替换都与原文等长，所以可以在原文的分词结果上定位，并锁住已替换的位置，
@@ -42,12 +42,13 @@ function* regexMatches(text: string, rule: (typeof regexRules)[number]): Generat
     yield { start: match.index, end: match.index + match[0].length, spoken: rule.spoken(match[0]) }
 }
 
-function collectReplacements(text: string, yixingIsPerson: boolean): Replacement[] {
+function collectReplacements(text: string, yixingIsPerson: boolean, homophones: 'plain' | 'quoted'): Replacement[] {
   const boundaries = wordBoundaries(text)
   const taken = Array.from<boolean>({ length: text.length }).fill(false)
   const accepted: Replacement[] = []
 
   const candidates = [
+    ...(homophones === 'quoted' ? quotedTerms.flatMap(term => [...literalMatches(text, [term, term])]) : []),
     ...yixingNames.flatMap(rule => [...literalMatches(text, rule)]),
     ...regexRules.flatMap(rule => [...regexMatches(text, rule)]),
     ...[...literalRules].sort(([a], [b]) => b.length - a.length).flatMap(rule => [...literalMatches(text, rule)]),
@@ -88,7 +89,7 @@ function quote(replacement: Replacement): Replacement {
 }
 
 function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: HomophoneMode): SpokenParagraph {
-  const collected = homophones === 'off' ? [] : collectReplacements(text, yixingIsPerson)
+  const collected = homophones === 'off' ? [] : collectReplacements(text, yixingIsPerson, homophones)
   const homophoneReplacements = homophones === 'quoted' ? collected.map(quote) : collected
   const replacements = [...homophoneReplacements, ...acronymMatches(text)]
     .sort((a, b) => a.start - b.start)
@@ -110,7 +111,8 @@ function rewriteParagraph(text: string, yixingIsPerson: boolean, homophones: Hom
 // 多音词换同音字：
 // - off：不换。VoxCPM2 按上下文能读对原文，换字后反而会读错或断错词
 // - quoted：换字后把整个原词用中文引号包起来，如“音乐”→“音越”。Qwen3-TTS 读换过字的词常断错，
-//   试听里加引号后能当成一个词来读（“音越”明显改善，其余与不加引号相当），ASCII 引号略差
+//   试听里加引号后能当成一个词来读（“音越”明显改善，其余与不加引号相当），ASCII 引号略差；
+//   另外给 quotedTerms 里会被拆开念的词（大语言模型）加引号，不换字
 // - plain：只换字，其余提供商
 export type HomophoneMode = 'off' | 'plain' | 'quoted'
 
