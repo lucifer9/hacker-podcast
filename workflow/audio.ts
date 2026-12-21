@@ -1,11 +1,13 @@
 import type { Env, WorkflowContext } from './context'
 import type { Step, StepConfig } from './runner'
+import type { PronunciationFix } from './tts/annotations'
 import type { ColabEngine, ColabEpisodeOptions } from './tts/colab-episode'
 import type { HomophoneMode, SpokenParagraph } from './tts/spoken'
 import type { Gender } from './tts/types'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { audioPath, writeFileAtomic } from '@/lib/storage'
+import { annotatePronunciation } from './annotate'
 import { stepNames } from './names'
 import { raceWithFallback } from './race'
 import { normalizeProvider, synthesize } from './tts'
@@ -109,8 +111,8 @@ function logRewrites(paragraph: SpokenParagraph): void {
 }
 
 // 逐段调用提供商合成，每段一个 checkpoint；signal 触发时在段与段之间退出
-async function synthesizeEachSegment(provider: string, paragraphs: string[], step: Step, ctx: WorkflowContext, signal?: AbortSignal): Promise<string[]> {
-  const spoken = toSpokenParagraphs(paragraphs, { homophones: homophoneMode(provider) })
+async function synthesizeEachSegment(provider: string, paragraphs: string[], fixes: PronunciationFix[], step: Step, ctx: WorkflowContext, signal?: AbortSignal): Promise<string[]> {
+  const spoken = toSpokenParagraphs(paragraphs, { homophones: homophoneMode(provider), fixes })
   const segmentsDir = path.join(ctx.runDir, 'segments', provider)
 
   const segments: string[] = []
@@ -159,13 +161,13 @@ async function synthesizeParagraphsOnColab(
 }
 
 // 在 Colab 上整期合成，与兜底引擎竞速；选中的结果整体存一个 checkpoint，重跑时直接复用
-async function synthesizeOnColab(provider: string, colab: ColabProvider, paragraphs: string[], step: Step, ctx: WorkflowContext): Promise<string[]> {
+async function synthesizeOnColab(provider: string, colab: ColabProvider, paragraphs: string[], fixes: PronunciationFix[], step: Step, ctx: WorkflowContext): Promise<string[]> {
   const { env } = ctx
   const fallbackProvider = env.TTS_FALLBACK_PROVIDER ? normalizeProvider(env.TTS_FALLBACK_PROVIDER) : undefined
   if (fallbackProvider && colabProviders.has(fallbackProvider))
     throw new Error(`TTS_FALLBACK_PROVIDER 不能是 Colab 提供商 ${fallbackProvider}`)
 
-  const spoken = toSpokenParagraphs(paragraphs, { homophones: colab.homophones })
+  const spoken = toSpokenParagraphs(paragraphs, { homophones: colab.homophones, fixes })
   spoken.forEach(logRewrites)
   const refAudio = path.resolve(colab.refAudio(env))
   const options = {
@@ -179,7 +181,7 @@ async function synthesizeOnColab(provider: string, colab: ColabProvider, paragra
   return await step.do(stepNames.audioSegments(provider), raceStepConfig, async () => {
     const { winner, value } = await raceWithFallback(
       (signal, onStarted) => synthesizeParagraphsOnColab(colab, spoken.map(paragraph => paragraph.text), options, signal, onStarted),
-      fallbackProvider ? signal => synthesizeEachSegment(fallbackProvider, paragraphs, step, ctx, signal) : undefined,
+      fallbackProvider ? signal => synthesizeEachSegment(fallbackProvider, paragraphs, fixes, step, ctx, signal) : undefined,
       colabRace,
     )
     console.info(`[audio] 采用 ${winner === 'preferred' ? provider : fallbackProvider} 的分段`)
@@ -193,9 +195,12 @@ export async function processAudio(podcastContent: string, audioKey: string, ste
   const provider = normalizeProvider(ctx.env.TTS_PROVIDER)
   console.info('TTS_PROVIDER', provider)
   const colab = colabProviders.get(provider)
+  // 标注只跑一次，Colab 与兜底引擎共用；主提供商不换字（voxcpm2）时不调用，兜底也就没有标注
+  const homophones = colab ? colab.homophones : homophoneMode(provider)
+  const fixes = homophones === 'off' ? [] : await annotatePronunciation(paragraphs, step, ctx)
   const segments = colab
-    ? await synthesizeOnColab(provider, colab, paragraphs, step, ctx)
-    : await synthesizeEachSegment(provider, paragraphs, step, ctx)
+    ? await synthesizeOnColab(provider, colab, paragraphs, fixes, step, ctx)
+    : await synthesizeEachSegment(provider, paragraphs, fixes, step, ctx)
 
   return await step.do(stepNames.mergeAudioSegments, mergeStepConfig, async () => {
     const output = audioPath(audioKey)

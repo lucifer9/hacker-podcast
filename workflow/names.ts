@@ -18,6 +18,7 @@ export const stepNames = {
   generatePodcastScript: 'generate podcast script',
   generateBlogArticle: 'generate blog article',
   generateIntro: 'generate podcast intro',
+  annotatePronunciation: 'annotate pronunciation',
   mergeAudioSegments: 'merge audio segments v2',
   saveEpisodeContent: 'save episode content v2',
 } as const

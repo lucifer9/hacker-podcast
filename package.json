@@ -48,6 +48,7 @@
     "motion": "^12.40.0",
     "msedge-tts": "^2.1.1",
     "ofetch": "^1.5.1",
+    "pinyin-pro": "^3.29.5",
     "podcast": "^2.0.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

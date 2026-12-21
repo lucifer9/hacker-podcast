@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { toSpokenParagraphs } from './spoken'
 
 function spoken(...paragraphs: string[]): string[] {
-  return toSpokenParagraphs(paragraphs, { homophones: 'plain' }).map(paragraph => paragraph.text)
+  return toSpokenParagraphs(paragraphs, { homophones: 'plain', fixes: [] }).map(paragraph => paragraph.text)
 }
 
 describe('toSpokenParagraphs', () => {
@@ -56,14 +56,14 @@ describe('toSpokenParagraphs', () => {
   })
 
   it('reports every change', () => {
-    assert.deepEqual(toSpokenParagraphs(['命令行反对TRACE'], { homophones: 'plain' })[0].changes, [
+    assert.deepEqual(toSpokenParagraphs(['命令行反对TRACE'], { homophones: 'plain', fixes: [] })[0].changes, [
       { from: '命令行', to: '命令航' },
       { from: 'TRACE', to: 'Trace' },
     ])
   })
 
   it('wraps each rewritten word in Chinese quotes when quoted', () => {
-    const [paragraph] = toSpokenParagraphs(['重新打开命令行，NVIDIA 的显卡'], { homophones: 'quoted' })
+    const [paragraph] = toSpokenParagraphs(['重新打开命令行，NVIDIA 的显卡'], { homophones: 'quoted', fixes: [] })
     assert.equal(paragraph.text, '“崇新”打开“命令航”，Nvidia 的显卡')
     assert.deepEqual(paragraph.changes, [
       { from: '重新', to: '“崇新”' },
@@ -73,14 +73,25 @@ describe('toSpokenParagraphs', () => {
   })
 
   it('quotes words Qwen splits apart only when quoted', () => {
-    const [paragraph] = toSpokenParagraphs(['帮人研发多模态大语言模型的能力'], { homophones: 'quoted' })
+    const [paragraph] = toSpokenParagraphs(['帮人研发多模态大语言模型的能力'], { homophones: 'quoted', fixes: [] })
     assert.equal(paragraph.text, '帮人研发多模态“大语言模型”的能力')
     assert.deepEqual(paragraph.changes, [{ from: '大语言模型', to: '“大语言模型”' }])
     assert.deepEqual(spoken('帮人研发大语言模型的能力'), ['帮人研发大语言模型的能力'])
   })
 
+  it('applies LLM fixes unquoted off word boundaries, after the rule table', () => {
+    const paragraphs = ['经济软着陆，命令行']
+    const fixes = [
+      { paragraph: 0, start: 3, end: 5, spoken: '卓陆' },
+      { paragraph: 0, start: 6, end: 9, spoken: '命令形' },
+    ]
+    const [paragraph] = toSpokenParagraphs(paragraphs, { homophones: 'quoted', fixes })
+    assert.equal(paragraph.text, '经济软卓陆，“命令航”')
+    assert.deepEqual(toSpokenParagraphs(paragraphs, { homophones: 'off', fixes })[0].text, '经济软着陆，命令行')
+  })
+
   it('keeps polyphones when homophones are off', () => {
-    const [paragraph] = toSpokenParagraphs(['唐代的僧一行在命令行里反对《TRACE Act》'], { homophones: 'off' })
+    const [paragraph] = toSpokenParagraphs(['唐代的僧一行在命令行里反对《TRACE Act》'], { homophones: 'off', fixes: [] })
     assert.equal(paragraph.text, '唐代的僧一行在命令行里反对Trace Act')
     assert.deepEqual(paragraph.changes, [{ from: 'TRACE', to: 'Trace' }])
   })
