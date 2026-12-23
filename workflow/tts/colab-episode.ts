@@ -44,6 +44,8 @@ const manifestSchema = z.object({
   failed: z.array(z.string()),
   // 转写首尾一直对不上、保留了最接近一次的段（目前只有 qwen-colab 做转写检查）
   asr_mismatch: z.array(z.string()).optional(),
+  // 末字一直过短、保留了末字最长一次的段（同上）
+  short_final: z.array(z.string()).optional(),
   results: z.array(z.object({ id: z.string(), ok: z.boolean() })),
 })
 
@@ -60,6 +62,8 @@ async function readSegments(engine: ColabEngine, outDir: string, count: number):
   console.info(`[${engine.name}] 合成 ${manifest.audio_seconds}s 音频用时 ${manifest.synth_seconds}s`)
   if (manifest.asr_mismatch?.length)
     console.warn(`[${engine.name}] ${manifest.asr_mismatch.length} 段转写首尾与台本不符，已保留最接近的一次，请复听：${manifest.asr_mismatch.join(', ')}`)
+  if (manifest.short_final?.length)
+    console.warn(`[${engine.name}] ${manifest.short_final.length} 段末字过短，已保留最完整的一次，请复听：${manifest.short_final.join(', ')}`)
   return Array.from({ length: count }, (_, index) => path.join(outDir, `${segmentId(index)}.${engine.extension}`))
 }
 
