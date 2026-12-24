@@ -55,6 +55,14 @@ describe('toSpokenParagraphs', () => {
       assert.deepEqual(spoken(text), [text], text)
   })
 
+  it('writes 〇 as 零', () => {
+    assert.deepEqual(spoken('时间拨回二〇〇〇年九月'), ['时间拨回二零零零年九月'])
+    assert.deepEqual(spoken('第二〇行报错'), ['第二零航报错'])
+    assert.deepEqual(toSpokenParagraphs(['二〇〇〇年'], { homophones: 'off', fixes: [] }), [
+      { text: '二零零零年', changes: [{ from: '〇〇〇', to: '零零零' }] },
+    ])
+  })
+
   it('reports every change', () => {
     assert.deepEqual(toSpokenParagraphs(['命令行反对TRACE'], { homophones: 'plain', fixes: [] })[0].changes, [
       { from: '命令行', to: '命令航' },

@@ -6,7 +6,7 @@
 # 比对首尾各 2 个汉字的无调拼音，发现吞字（参考音以半句结尾时，句首的“好，”“嗯，”曾被吞掉）。
 # Whisper 会把没念完的末字照常写出来，所以另用 CTC 强制对齐量末字时长，发现末字刚出声就收尾的句子。
 # 三项检查共用重试次数，不通过就换种子重跑。重试后仍过短、且没有一次不过短的段记为失败，进程以非零状态退出，
-# manifest 照常写出供排查；转写首尾一直对不上的段不算失败（Whisper 会漏转语气词、把数字写成阿拉伯数字），
+# manifest 照常写出供排查；转写首尾一直对不上的段不算失败（Whisper 会漏转语气词、把少见的词写成别的字），
 # 保留首尾对上最多的一次并记入 manifest 的 asr_mismatch；末字一直过短的也不算失败，保留末字最长的一次并记入 short_final。
 # 用法：python job.py jobs.json out_dir
 import json
@@ -58,6 +58,12 @@ def looks_truncated(text, seconds):
     return chars >= MIN_CHECKED_CHARS and seconds < chars * MIN_SECONDS_PER_CHAR
 
 
+# 数字不参与比对：台本写“九月”“百分之六十五”，Whisper 多写成“9月”“65%”，念对了也对不上，反而会选中念错的那次
+# （2026-12-23 一期的“二〇〇〇年九月”）。代价是句首、句尾的数字被吞掉时查不出来
+NUMERAL = '[0-9〇零一二两三四五六七八九十百千万亿]'
+NUMBER = re.compile(f'百分之|{NUMERAL}+(?:[.:点]{NUMERAL}+)*')
+
+
 # 儿化的“儿”不参与比对：Whisper 常把“这儿”写成“这”（2026-12-20 一句“聊到这儿”三个种子都被判不符）
 def hanzi(text):
     return ''.join(re.findall(r'[\u4e00-\u9fff]', text)).replace('儿', '')
@@ -66,7 +72,7 @@ def hanzi(text):
 # 模糊拼音：不分前后鼻音、平翘舌（Whisper 常把“冰冰”写成“彬彬”），检查只为发现漏字
 def fuzzy_pinyin(text):
     return [re.sub(r'ng$', 'n', re.sub(r'^([zcs])h', r'\1', syllable))
-            for syllable in lazy_pinyin(hanzi(text), style=Style.NORMAL)]
+            for syllable in lazy_pinyin(hanzi(NUMBER.sub('', text)), style=Style.NORMAL)]
 
 
 # 只比汉字的模糊拼音：英文、数字、标点不参与；同音字替换（“崇新”）和 Whisper 的同音误写不算错。

@@ -1,7 +1,7 @@
 import type { PronunciationFix } from './annotations'
 import { literalRules, quotedTerms, regexRules, spelledAcronyms, yixingContext, yixingNames } from './pronunciation'
 
-// 把台本段落改写成送去合成的文本：多音词按规则表和 LLM 标注换同音字（可关，可加引号）、形似单词的全大写缩写改成首字母大写、去掉书名号。
+// 把台本段落改写成送去合成的文本：多音词按规则表和 LLM 标注换同音字（可关，可加引号）、形似单词的全大写缩写改成首字母大写、“〇”写成“零”、去掉书名号。
 // 网站显示的台本不变。所有替换都与原文等长，所以可以在原文的分词结果上定位，并锁住已替换的位置，
 // 先匹配的规则（更长、更具体）优先
 
@@ -106,8 +106,12 @@ function rewriteParagraph(text: string, notes: Replacement[], yixingIsPerson: bo
   spoken += text.slice(cursor)
 
   return {
-    text: spoken.replace(/[《》]/g, ''),
-    changes: replacements.map(({ start, end, spoken: to }) => ({ from: text.slice(start, end), to })),
+    // Qwen3-TTS 常读错“〇”：2026-12-23 一期的“二〇〇〇年九月”念成了“二郎郎连九月”
+    text: spoken.replaceAll('〇', '零').replace(/[《》]/g, ''),
+    changes: [
+      ...replacements.map(({ start, end, spoken: to }) => ({ from: text.slice(start, end), to })),
+      ...Array.from(text.matchAll(/〇+/g), ([from]) => ({ from, to: '零'.repeat(from.length) })),
+    ],
   }
 }
 
